@@ -1,7 +1,7 @@
 {
-  "name": "Store Manager Demo",
-  "short_name": "SM Demo",
-  "description": "Staff app for Store Manager Demo: till, stock, orders, money and reports",
+  "name": "Store Manager Test",
+  "short_name": "Store Manager Test",
+  "description": "Staff app for Store Manager Test: till, stock, orders, money and reports",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
@@ -22,5 +22,5 @@
       "purpose": "any maskable"
     }
   ],
-  "id": "storemanager-demo-staff"
+  "id": "storemanager-test-staff"
 }
