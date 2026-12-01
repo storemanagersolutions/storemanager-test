@@ -3,7 +3,7 @@
  */
 'use strict';
 
-const APP_VERSION = '2.1.0';
+const APP_VERSION = '2.1.1';
 const PIN_ROUNDS_DEFAULT = 100;
 const ICON_SRC = (typeof window !== 'undefined' && window.SM_ICON) || 'icons/icon-192.png';
 const AUTO_SYNC_MS = 120000;   // push + pull every 2 minutes while the app is open
@@ -136,7 +136,9 @@ const ICONS = {
   edit: '<path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4Z"/><path d="m13.5 6.5 4 4"/>',
   camera: '<path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13" r="3.5"/>',
   link: '<path d="M10 14a4.5 4.5 0 0 0 6.4 0l3.2-3.2a4.5 4.5 0 0 0-6.4-6.4L12 5.6M14 10a4.5 4.5 0 0 0-6.4 0l-3.2 3.2a4.5 4.5 0 0 0 6.4 6.4l1.2-1.2"/>',
-  alert: '<path d="M12 3 2 20h20zM12 10v4M12 17.5v.5"/>'
+  alert: '<path d="M12 3 2 20h20zM12 10v4M12 17.5v.5"/>',
+  bank: '<path d="M3 10h18L12 4zM5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 20h18"/>',
+  history: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/>'
 };
 const icon = (name, size) => `<svg class="i ${size || ''}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 
@@ -159,7 +161,7 @@ const canAny = (...ps) => ps.some(can);
 const isOwner = () => S.session && S.session.role && S.session.role.RoleID === 'OWNER';
 const productById = (id) => (S.snap.products || []).find((p) => p.ProductID === id);
 const userName = (id) => { const u = (S.snap.users || []).find((x) => x.UserID === id); return u ? u.FullName : id; };
-const isYard = (p) => /yard|metre|meter|kg|litre|liter/i.test(p.Unit || '');
+const isYard = (p) => /yard|metre|meter|kg|litre|liter|gallon/i.test(String(p.Unit || '').replace(/\(.*?\)/g, ''));
 /** Colour / size label, e.g. "Blue / L". */
 const optLabel = (p) => [p.Colour, p.Size].map((x) => String(x || '').trim()).filter(Boolean).join(' / ');
 /** Full name with colour/size: "Ankara swirl — Blue". */
@@ -789,7 +791,7 @@ function navItemsBase() {
   if (store().Type !== 'HQ') items.push(['stock', 'box', 'Stock']);
   if (feature('MultiStore') && canAny('TRANSFER_REQUEST', 'TRANSFER_DISPATCH', 'TRANSFER_RECEIVE', 'TRANSFER_APPROVE')) items.push(['transfers', 'truck', 'Transfers']);
   if (feature('Money') && store().Type !== 'HQ' && canAny('EXPENSE_RECORD', 'INCOME_RECORD')) items.push(['money', 'wallet', 'Money']);
-  if (feature('Credit') && canAny('CREDIT_SALE', 'CREDIT_COLLECT', 'CUSTOMER_MANAGE')) items.push(['customers', 'users', 'Customers']);
+  if (feature('Credit') && canAny('CREDIT_SALE', 'CREDIT_COLLECT', 'CUSTOMER_MANAGE')) items.push(['customers', 'users', L('customers')]);
   if (feature('Contracts') && can('CONTRACT_MANAGE')) items.push(['contracts', 'file', 'Quotes & invoices']);
   if (shop && canAny('POS_SELL', 'REPORTS_STORE')) items.push(['receipts', 'receipt', 'Receipts']);
   if (shop && feature('Shifts') && can('SHIFT_OPEN_CLOSE')) items.push(['shift', 'clock', 'Shift']);
@@ -835,7 +837,7 @@ function viewShell() {
       })()}
       <div class="navfoot">${esc(S.cfg.deviceName || '')}<br>${esc(BRAND.name)} · v${APP_VERSION}</div>
     </nav>
-    <main class="main"><div class="page">${updateBanner()}${featureBanner()}${views[S.view]()}</div></main>
+    <main class="main"><div class="page">${updateBanner()}${firstRunNeeded() ? firstRunCard() : featureBanner() + views[S.view]()}</div></main>
   </div>`;
 }
 
@@ -852,7 +854,7 @@ function viewPOS() {
   const n = S.cart.lines.length;
   return `<div class="pos">
     <section>
-      <div class="searchbox">${icon('search')}<input id="pos-search" type="text" placeholder="Search products, SKU or barcode" value="${esc(S.ui.q)}" data-input="pos-search" autocomplete="off"></div>
+      <div class="searchbox">${icon('search')}<input id="pos-search" type="text" placeholder="Search ${esc(lc(L('products')))}, SKU or barcode" value="${esc(S.ui.q)}" data-input="pos-search" autocomplete="off"></div>
       <div class="chips">${cats.map((c) => `<button class="chip-f ${S.ui.cat === c ? 'on' : ''}" data-act="cat" data-cat="${esc(c)}">${esc(c)}</button>`).join('')}</div>
       <div id="pos-grid">${posGrid()}</div>
       ${n && !S.ui.showCart ? `<div class="cartbar"><span class="count">${n}</span><button class="btn accent big" data-act="show-cart">Review sale · ${fmtUSD(t.total)}</button></div>` : ''}
@@ -869,7 +871,8 @@ function posGrid() {
   const inCart = {}; S.cart.lines.forEach((l) => { inCart[l.productId] = (inCart[l.productId] || 0) + l.qty; });
   const list = sellable().filter((p) => (S.ui.cat === 'All' || p.Category === S.ui.cat) &&
     (!q || (p.Name + ' ' + optLabel(p) + ' ' + p.SKU + ' ' + p.Barcode).toLowerCase().indexOf(q) >= 0));
-  if (!list.length) return `<div class="card empty">${icon('search')}No products match “${esc(S.ui.q)}”.</div>`;
+  if (!sellable().length) return `<div class="card empty">${icon('box')}No ${esc(lc(L('products')))} yet.${can('PRODUCT_MANAGE') ? ` <button class="btn primary sm" style="margin-top:.6rem" data-act="np-open">${icon('plus', 'sm')} New ${esc(lc(L('product')))}</button>` : ' Ask the owner to add them.'}</div>`;
+  if (!list.length) return `<div class="card empty">${icon('search')}No ${esc(lc(L('products')))} match “${esc(S.ui.q)}”.</div>`;
   // one tile per product; colours/sizes of the same product share a tile
   const tiles = []; const seen = {};
   list.forEach((p) => {
@@ -1024,13 +1027,10 @@ function addToCart(pid, mode) {
 
 /* ---------- checkout ---------- */
 let co = null; // checkout state { tenders: [], method, amount, changeCurrency }
-const METHODS = [
-  ['USD_CASH', 'USD cash', 'USD', 'cash'], ['LRD_CASH', 'LRD cash', 'LRD', 'cash'], ['MOMO_MTN', 'MTN MoMo', 'LRD', 'phone'],
-  ['MOMO_ORANGE', 'Orange Money', 'LRD', 'phone'], ['CREDIT', 'On credit', 'USD', 'book']
-];
+/* payment types: payTypes() in v2.1.1 below (Admin → Owner settings → Payment types) */
 
 function openCheckout() {
-  co = { tenders: [], method: 'LRD_CASH', changeCurrency: 'LRD' };
+  co = { tenders: [], method: firstActiveMethod(), changeCurrency: 'LRD' };
   showModal(checkoutModal);
 }
 
@@ -1040,44 +1040,11 @@ function coPaid() {
   return { t, paidUSD, remainUSD: t.total - paidUSD };
 }
 
-function checkoutModal() {
-  const { t, paidUSD, remainUSD } = coPaid();
-  const m = METHODS.find((x) => x[0] === co.method);
-  const remainInCur = m[2] === 'USD' ? Math.max(0, remainUSD) : Math.max(0, remainUSD * rate());
-  const suggest = m[2] === 'USD' ? r2(remainInCur) : Math.ceil(remainInCur);
-  const cust = S.cart.customerId ? customers().find((c) => c.CustomerID === S.cart.customerId) : null;
-  const methods = METHODS.filter((x) => x[0] !== 'CREDIT' || (can('CREDIT_SALE') && feature('Credit')));
-  const change = -remainUSD;
-  const done = remainUSD <= 0.005;
-  return `<div class="modal-head"><h2>Take payment</h2><button class="btn ghost icon" data-act="close">${icon('x')}</button></div>
-    <div class="due"><div class="usd">${fmtUSD(t.total)}</div><div class="lrd">${fmtLRD(t.totalLRD)} · rate ${rate()}</div></div>
-    ${co.tenders.map((x, i) => `<div class="tender"><span>${esc(METHODS.find((mm) => mm[0] === x.method)[1])}${x.reference ? ' · ' + esc(x.reference) : ''}</span>
-      <span class="row"><b class="num">${fmtCur(x.amount, x.currency)}</b><button class="btn ghost icon sm" data-act="co-del" data-i="${i}">${icon('x', 'sm')}</button></span></div>`).join('')}
-    ${!done ? `<div class="methods">${methods.map((x) => `<button class="btn ${co.method === x[0] ? 'on' : ''}" data-act="co-method" data-m="${x[0]}">${icon(x[3])}${x[1]}</button>`).join('')}</div>
-      ${co.method === 'CREDIT' && !cust ? `<div class="card flat row between" style="background:var(--warn-soft);border-color:transparent"><span>Credit sales need a customer.</span><button class="btn sm primary" data-act="pick-customer">${icon('user', 'sm')} Choose customer</button></div>` : `
-      <div class="grid2">
-        <div class="field"><label for="co-amt">Amount received (${m[2]})</label>
-          <input id="co-amt" type="number" inputmode="decimal" step="any" value="${suggest}" data-input="co-amt" class="bigin"></div>
-        ${co.method.indexOf('MOMO') === 0 ? `<div class="field"><label for="co-ref">Transaction ID</label><input id="co-ref" type="text"></div>` : '<div></div>'}
-      </div>
-      <div class="quick">${m[2] === 'LRD' && co.method === 'LRD_CASH' ? [500, 1000, 2000, 5000].map((v) => `<button class="btn sm" data-act="co-quick" data-v="${v}">+${v}</button>`).join('') : ''}
-        ${m[2] === 'USD' && co.method === 'USD_CASH' ? [1, 5, 10, 20, 50, 100].map((v) => `<button class="btn sm" data-act="co-quick" data-v="${v}">$${v}</button>`).join('') : ''}</div>
-      <div class="co-live" id="co-live">${coLive(suggest)}</div>
-      <button class="btn soft block" style="margin-top:.6rem" data-act="co-add">${icon('plus', 'sm')} Add as part payment</button>`}` : ''}
-    <div class="totals">
-      <div class="line"><span>Paid</span><span class="num">${fmtUSD(paidUSD)}</span></div>
-      ${!done ? `<div class="line"><b>Still to pay</b><b class="num">${fmtUSD(remainUSD)} · ${fmtLRD(remainUSD * rate())}</b></div>` : `
-      <div class="line change"><span>Change</span><span class="num">${co.changeCurrency === 'USD' ? fmtUSD(change) : fmtLRD(change * rate())}</span></div>
-      <div class="row"><span class="muted small">Give change in</span>
-        <button class="btn sm ${co.changeCurrency === 'LRD' ? 'primary' : ''}" data-act="co-change" data-c="LRD">LRD</button>
-        <button class="btn sm ${co.changeCurrency === 'USD' ? 'primary' : ''}" data-act="co-change" data-c="USD">USD</button></div>`}
-    </div>
-    <button class="btn accent block big" style="margin-top:1rem" data-act="co-finish" id="co-finish" ${done || (co.method !== 'CREDIT' || cust) ? '' : 'disabled'}>${icon('check')} Complete sale</button>`;
-}
+/* checkoutModal(): see v2.1.1 below */
 /** Live line under the amount: change to give, or what is still missing. */
 function coLive(typed) {
   const { remainUSD } = coPaid();
-  const m = METHODS.find((x) => x[0] === co.method);
+  const m = payTypes().find((x) => x[0] === co.method);
   const usd = m[2] === 'USD' ? num(typed) : num(typed) / rate();
   const diff = usd - remainUSD;
   if (!(num(typed) > 0)) return '<span class="muted">Type the amount the customer gives you</span>';
@@ -1099,7 +1066,8 @@ function finishSale() {
     customerId: S.cart.customerId || undefined,
     items: S.cart.lines.map((l) => Object.assign({ productId: l.productId, qty: l.qty, priceCurrency: l.priceCurrency, unitPrice: l.unitPrice },
       l.pieceYards ? { pieces: r2(l.qty / l.pieceYards), pieceYards: l.pieceYards } : {})),
-    discountUSD: r2(t.disc),
+    discountUSD: r2(t.disc), discountReason: t.disc ? (S.cart.discountReason || undefined) : undefined,
+    creditApprovedBy: co.approvedBy || undefined,
     payments: co.tenders.map((x) => ({ method: x.method, currency: x.currency, amount: x.amount, reference: x.reference || undefined })),
     changeCurrency: co.changeCurrency
   });
@@ -1140,7 +1108,7 @@ function receiptHTML(r) {
     <div class="l"><b>TOTAL USD</b><b>${fmtUSD(total)}</b></div>
     <div class="l"><b>TOTAL LRD</b><b>${fmtLRD(total * rt)}</b></div>
     <div class="l small"><span>Rate</span><span>1 USD = ${rt} LRD</span></div><hr>
-    ${r.payments.map((p) => `<div class="l"><span>${esc((METHODS.find((m) => m[0] === p.method) || [0, p.method])[1])}</span><span>${fmtCur(p.amount, p.currency)}</span></div>`).join('')}
+    ${r.payments.map((p) => `<div class="l"><span>${esc(payLabel(p.method))}${p.reference ? '<br><small>Ref. ' + esc(p.reference) + '</small>' : ''}</span><span>${fmtCur(p.amount, p.currency)}</span></div>`).join('')}
     ${changeUSD > 0.004 ? `<div class="l"><b>Change</b><b>${r.changeCurrency === 'USD' ? fmtUSD(changeUSD) : fmtLRD(changeUSD * rt)}</b></div>` : ''}
     <hr><div class="c">${esc(st.ReceiptFooter || 'Thank you!')}</div></div>`;
 }
@@ -1162,14 +1130,14 @@ function receiptModal(r) {
 function customerPicker() {
   const q = (S.ui.custQ || '').toLowerCase();
   const list = customers().filter((c) => !q || (c.Name + ' ' + c.Phone).toLowerCase().indexOf(q) >= 0).slice(0, 50);
-  return `<div class="modal-head"><h2>Customer</h2><button class="btn ghost icon" data-act="${co ? 'back-checkout' : 'close'}">${icon('x')}</button></div>
+  return `<div class="modal-head"><h2>${esc(L('customer'))}</h2><button class="btn ghost icon" data-act="${co ? 'back-checkout' : 'close'}">${icon('x')}</button></div>
     <div class="searchbox">${icon('search')}<input id="cust-q" type="text" placeholder="Search name or phone" value="${esc(S.ui.custQ || '')}" data-input="cust-q"></div>
     <div id="cust-list" style="margin-top:.6rem">${list.map((c) => `<div class="tender" data-act="set-customer" data-id="${esc(c.CustomerID)}" style="cursor:pointer">
       <span><b>${esc(c.Name)}</b> <span class="muted small">${esc(c.Phone)}</span></span>
       <span class="num ${c.BalanceUSD > 0 ? '' : 'muted'}">${c.BalanceUSD > 0.004 ? 'owes ' + fmtUSD(c.BalanceUSD) : '—'}</span></div>`).join('') || '<div class="empty">No customers</div>'}</div>
     <div class="row" style="margin-top:.6rem">
       ${S.cart.customerId ? '<button class="btn" data-act="set-customer" data-id="">No customer</button>' : ''}
-      ${canAny('CUSTOMER_MANAGE', 'CREDIT_SALE') ? `<button class="btn primary" data-act="new-customer">${icon('plus', 'sm')} New customer</button>` : ''}</div>`;
+      ${canAny('CUSTOMER_MANAGE', 'CREDIT_SALE') ? `<button class="btn primary" data-act="new-customer">${icon('plus', 'sm')} New ${esc(lc(L('customer')))}</button>` : ''}</div>`;
 }
 
 function customerForm(c) {
@@ -1221,7 +1189,7 @@ function viewOrders() {
 function orderCard(o) {
   const items = o.Items || [];
   const acts = [];
-  const hello = `Hello ${o.CustomerName}, thank you for your order ${o.OrderNo} at ${store().Name}. `;
+  const hello = `Hello ${o.CustomerName}, thank you for your order ${o.OrderNo} at ${store().Name}:${orderItemsText(o)}`;
   if (o.Status === 'NEW') {
     acts.push(`<a class="btn sm wa" href="${esc(waLink(o.CustomerPhone, hello + 'We have your items. Total ' + fmtUSD(o.TotalUSD) + ' / ' + fmtLRD(o.TotalLRD) + '. You can pay by MTN MoMo, Orange Money or cash. '))}" target="_blank" rel="noopener">${icon('chat', 'sm')} WhatsApp customer</a>`);
     acts.push(`<button class="btn sm primary" data-act="order-status" data-id="${esc(o.OrderID)}" data-s="CONFIRMED">${icon('check', 'sm')} Confirm</button>`);
@@ -1237,7 +1205,7 @@ function orderCard(o) {
   }
   return `<div class="card order">
     <div class="row between"><div><b class="ono">${esc(o.OrderNo)}</b> <span class="badge ${ORDER_BADGE[o.Status] || ''}">${esc(o.Status)}${o._pending ? ' · not synced' : ''}</span>
-      <div class="muted small">${fmtDate(o.CreatedAt)}</div></div>
+      <div class="muted small">${fmtDate(o.CreatedAt)}</div><div class="osum">${items.length} item${items.length === 1 ? '' : 's'} · ${o.Method === 'DELIVERY' ? 'Delivery' + (o.Place ? ' – ' + esc(o.Place) : '') : 'Pickup' + (o.Place ? ' – ' + esc(o.Place) : '')}</div></div>
       <div class="right"><div class="ototal">${fmtUSD(o.TotalUSD)}</div><div class="muted small">${fmtLRD(o.TotalLRD)}</div></div></div>
     <div class="ocust"><span class="avatar">${esc(initials(o.CustomerName))}</span><div><b>${esc(o.CustomerName)}</b><div class="muted small">${esc(o.CustomerPhone)}</div></div></div>
     <div class="ometa">${o.Method === 'DELIVERY' ? `${icon('truck', 'sm')} <span><b>Delivery${o.Place ? ' – ' + esc(o.Place) : ''}</b> · ${esc(o.Address || '')}</span>` : `${icon('store', 'sm')} <span><b>Pickup</b> · ${esc(o.Place || 'at the shop')}</span>`}</div>
@@ -1486,7 +1454,7 @@ function viewStock() {
   const qtyTxt = (x, p) => `${fmtQty(x)} ${esc(p.Unit || '')}`;
   const pieceTxt = (x, p) => hasPiece(p) && x > 0 ? `<div class="muted small">≈ ${fmtQty(Math.floor(x / num(p.PieceYards)))} full piece${Math.floor(x / num(p.PieceYards)) === 1 ? '' : 's'}</div>` : '';
   return `<div class="page-head"><div><h2>Stock — ${esc(store().Name)}</h2><div class="sub">What you have, what is running low, and what it is worth</div></div>
-      <div class="row" style="flex-wrap:wrap;gap:.4rem">${can('PRODUCT_MANAGE') ? `<button class="btn primary" data-act="np-open">${icon('plus', 'sm')} New product</button>` : ''}
+      <div class="row" style="flex-wrap:wrap;gap:.4rem">${can('PRODUCT_MANAGE') ? `<button class="btn primary" data-act="np-open">${icon('plus', 'sm')} New ${esc(lc(L('product')))}</button>` : ''}
       ${canIntake ? `<button class="btn" data-act="intake">${icon('box', 'sm')} ${feature('Suppliers') ? 'Receive stock' : 'Add stock'}</button>` : ''}
       ${can('STOCK_ADJUST') ? `<button class="btn" data-act="go" data-view="count">${icon('check', 'sm')} Count the shelf</button>
         <button class="btn ghost" data-act="adjust">${icon('sliders', 'sm')} Adjust</button>` : ''}</div></div>
@@ -1605,7 +1573,9 @@ function productCard() {
     ${full && feature('OnlineShop') && canPhoto() ? `<label class="check pd-online"><input type="checkbox" data-act="pd-online" ${bool(full.ShowOnline) ? 'checked' : ''}> Show in the online shop${multi ? ' (all ' + optCount(items).replace(/^\d+ /, '') + ')' : ''}</label>` : ''}
     <div class="pd-acts">
       ${canIntake ? `<button class="btn" data-act="pd-intake">${icon('box', 'sm')} Add stock</button>` : ''}
+      ${can('STOCK_ADJUST') ? `<button class="btn" data-act="pd-adjust">${icon('minus', 'sm')} Adjust</button>` : ''}
       ${can('STOCK_ADJUST') ? `<button class="btn" data-act="pd-count">${icon('check', 'sm')} Count</button>` : ''}
+      ${canHistory() ? `<button class="btn" data-act="pd-history">${icon('history', 'sm')} History</button>` : ''}
       ${can('PRODUCT_MANAGE') ? `<button class="btn" data-act="pd-edit" ${full ? '' : 'disabled'}>${icon('edit', 'sm')} Edit details</button>` : ''}
       <button class="btn primary" data-act="close">Done</button>
     </div>`;
@@ -1780,14 +1750,7 @@ function intakeModal() {
       <button class="btn primary block" style="margin-top:1rem" type="submit">Save intake</button></form>`;
 }
 
-function adjustModal() {
-  return `<div class="modal-head"><h2>Adjust stock</h2><button class="btn ghost icon" data-act="close">${icon('x')}</button></div>
-    <form data-form="adjust">
-      <div class="field"><label>Reason</label><select name="reason">${['Damaged', 'Lost / stolen', 'Count correction', 'Opening stock', 'Returned to supplier', 'Other'].map((x) => `<option>${x}</option>`).join('')}</select></div>
-      <p class="muted small">Enter a negative number to remove stock (e.g. −2 damaged) and a positive number to add.</p>
-      ${linesEditor('adjust')}
-      <button class="btn primary block" style="margin-top:1rem" type="submit">Save adjustment</button></form>`;
-}
+/* adjustModal(): see v2.1.1 below */
 
 /* =====================================================================
  * Transfers
@@ -1947,6 +1910,7 @@ function viewMoney() {
       ${!S.ui.mLoading && S.session.token ? ` · <a href="#" data-act="money-reload">refresh</a>` : ''}</div>
     <div class="kpis m-kpis">${card('Income', s.inUSD, s.inLRD, 'in')}${card('Expenses', s.outUSD, s.outLRD, 'out')}${card('Balance', bal, s.inLRD - s.outLRD, bal >= 0 ? 'pos' : 'neg')}</div>
     ${nipNote}
+    ${cashBookCard(period)}
     <div class="m-grid">
       <div class="card"><h3>By category</h3>${d.cats.length ? d.cats.map((c) => `<div class="m-bar ${c.type}">
           <div class="m-bar-top"><span>${esc(c.name)}${c.notInProfit ? ' <span class="badge">not in profit</span>' : ''} <span class="muted small">· ${c.count}</span></span><b class="num">${fmtUSD(c.usd)}</b></div>
@@ -1984,6 +1948,7 @@ function moneyForm(t, e) {
       <div class="field"><label>Description</label><input name="description" type="text" value="${esc(e ? e.description : '')}"></div>
       <div class="grid2"><div class="field"><label>Currency</label><select name="currency"><option ${e && e.currency === 'LRD' ? 'selected' : ''}>LRD</option><option ${e && e.currency === 'USD' ? 'selected' : ''}>USD</option></select></div>
         <div class="field"><label>Amount</label><input name="amount" type="number" step="any" min="0" required value="${e ? esc(e.amount) : ''}" class="bigin"></div></div>
+      ${e ? '' : `<div class="field"><label>${t === 'expense' ? 'Paid from' : 'Received into'}</label><div class="seg pot-seg">${POT_NAMES.map((k, i) => `<label><input type="radio" name="pot" value="${k[0]}" ${i ? '' : 'checked'}> ${k[1]}</label>`).join('')}</div></div>`}
       ${e ? `<div class="field"><label>Date</label><input name="date" type="date" value="${dstr}" max="${new Date().toISOString().slice(0, 10)}"></div>
         <p class="muted small">The exchange rate stays the one used on the day it was first recorded${e.rate ? ' (' + fmtQty(e.rate) + ')' : ''}, so older reports don't change.</p>` : ''}`;
 }
@@ -2076,8 +2041,8 @@ function viewCustomers() {
   const q = (S.ui.custListQ || '').toLowerCase();
   const list = customers().filter((c) => !q || (c.Name + ' ' + c.Phone).toLowerCase().indexOf(q) >= 0);
   const total = list.reduce((t, c) => t + Math.max(0, c.BalanceUSD), 0);
-  return `<div class="page-head"><h2>Customers & credit</h2>
-      ${canAny('CUSTOMER_MANAGE', 'CREDIT_SALE') ? `<button class="btn primary" data-act="new-customer">${icon('plus', 'sm')} New customer</button>` : ''}</div>
+  return `<div class="page-head"><h2>${esc(L('customers'))} & credit</h2>
+      ${canAny('CUSTOMER_MANAGE', 'CREDIT_SALE') ? `<button class="btn primary" data-act="new-customer">${icon('plus', 'sm')} New ${esc(lc(L('customer')))}</button>` : ''}</div>
     <div class="kpis" style="margin-bottom:.8rem"><div class="kpi"><div class="k">Owed to the business</div><div class="v">${fmtUSD(total)}</div><div class="s">${fmtLRD(total * rate())}</div></div>
       <div class="kpi"><div class="k">Customers</div><div class="v">${list.length}</div></div></div>
     <div class="searchbox" style="max-width:380px;margin-bottom:.8rem">${icon('search')}<input id="custlist-q" type="text" placeholder="Search name or phone" value="${esc(S.ui.custListQ || '')}" data-input="custlist-q"></div>
@@ -2089,15 +2054,7 @@ function viewCustomers() {
     </tbody></table></div>`;
 }
 
-function collectModal(c) {
-  return `<div class="modal-head"><h2>Payment from ${esc(c.Name)}</h2><button class="btn ghost icon" data-act="close">${icon('x')}</button></div>
-    <div class="due"><div class="usd">${fmtUSD(c.BalanceUSD)}</div><div class="lrd">owed · ${fmtLRD(c.BalanceUSD * rate())}</div></div>
-    <form data-form="collect" data-id="${esc(c.CustomerID)}">
-      <div class="grid2"><div class="field"><label>Paid with</label><select name="method">${METHODS.filter((m) => m[0] !== 'CREDIT').map((m) => `<option value="${m[0]}">${m[1]}</option>`).join('')}</select></div>
-        <div class="field"><label>Currency</label><select name="currency"><option>LRD</option><option>USD</option></select></div></div>
-      <div class="field"><label>Amount</label><input name="amount" type="number" step="any" required></div>
-      <button class="btn primary block" type="submit">Save payment</button></form>`;
-}
+/* collectModal(): see v2.1.1 below */
 
 /* =====================================================================
  * Shift (till open / close)
@@ -2172,7 +2129,7 @@ function viewReports() {
     <div class="tabs">${periods.map((p) => `<button class="tab ${S.ui.reportPeriod === p[0] ? 'on' : ''}" data-act="rep-period" data-p="${p[0]}">${p[1]}</button>`).join('')}
       <button class="tab" data-act="rep-load">${icon('sync', 'sm')} Refresh</button></div>
     ${r && reportCache.at ? `<div class="ro-banner">${icon('sync', 'sm')} Offline copy saved on this phone ${esc(fmtDate(reportCache.at))} — not live figures.</div>` : ''}
-    <div id="report-body">${r ? reportBody(r) : `<div class="card empty">${S.ui.repLoading ? 'Loading report…' : (S.ui.repError ? esc(S.ui.repError) : 'Tap Refresh to load the report (needs internet).')}</div>`}</div>`;
+    <div id="report-body">${r ? reportBody(r) + discountsCard(r) : `<div class="card empty">${S.ui.repLoading ? 'Loading report…' : (S.ui.repError ? esc(S.ui.repError) : 'Tap Refresh to load the report (needs internet).')}</div>`}</div>`;
 }
 
 const PERIOD_LABEL = { today: 'today', yesterday: 'yesterday', week: 'in the last 7 days', month: 'this month', all: 'so far' };
@@ -2197,7 +2154,7 @@ function reportBody(r) {
   mini.push(['Other income', fmtUSD(t.incomeUSD), fmtLRD(t.incomeLRD)], ['Sold on credit', fmtUSD(t.creditSalesUSD), fmtLRD(t.creditSalesUSD * rate()) + ' today']);
   mini.push(['Customers owe you', fmtUSD(t.creditOutstandingUSD), fmtLRD(t.creditOutstandingUSD * rate()) + ' today']);
   if (hasProfit && t.stockValueUSD !== undefined) mini.push(['Stock value (cost)', fmtUSD(t.stockValueUSD), fmtLRD(t.stockValueUSD * rate()) + ' today']);
-  if (t.discountUSD) mini.push(['Discounts given', fmtUSD(t.discountUSD), '']);
+  mini.push(['Discounts given', fmtUSD(t.discountUSD), (r.discountsOverLimit || []).length ? (r.discountsOverLimit.length + ' above the limit — see below') : '']);
 
   return `
   <div class="rgrid">
@@ -2225,8 +2182,8 @@ function reportBody(r) {
       }).join('')}</div>` : '<div class="empty">No data</div>'}</div>
 
     <div class="card"><h3>How customers paid</h3>
-      ${methods.length ? methods.map((m) => { const mm = METHODS.find((x) => x[0] === m.k);
-        return `<div class="payrow"><div class="row between"><span class="row">${icon(mm ? mm[3] : 'cash', 'sm')} <b>${esc(mm ? mm[1] : m.k)}</b> <span class="muted small">${m.count}×</span></span>
+      ${methods.length ? methods.map((m) => { const mm = payTypes().find((x) => x[0] === m.k);
+        return `<div class="payrow"><div class="row between"><span class="row">${icon(mm ? mm[3] : 'cash', 'sm')} <b>${esc((r.paymentNames && r.paymentNames[m.k]) || (mm ? mm[1] : payLabel(m.k)))}</b> <span class="muted small">${m.count}×</span></span>
           <span class="num"><b>${fmtUSD(m.amountUSD)}</b></span></div>
           <div class="meter"><span style="width:${Math.round(m.amountUSD / maxPay * 100)}%"></span></div>
           <div class="muted small">${m.k === 'CREDIT' ? 'not paid yet — added to customer balances' : 'received: ' + [m.tenderedUSD ? fmtUSD(m.tenderedUSD) : '', m.tenderedLRD ? fmtLRD(m.tenderedLRD) : ''].filter(Boolean).join(' + ')}</div></div>`; }).join('')
@@ -2282,52 +2239,22 @@ function adminTabs() {
   t.push(['stores', 'Stores']);
   if (can('USER_MANAGE') && feature('Staff')) t.push(['users', 'Users']);
   if (can('DEVICE_MANAGE')) t.push(['devices', 'Devices']);
-  if (canAny('PRODUCT_MANAGE', 'PRICE_MANAGE')) t.push(['products', 'Products']);
+  if (canAny('PRODUCT_MANAGE', 'PRICE_MANAGE')) t.push(['products', L('products')]);
   if (feature('OnlineShop') && canAny('SHOP_MANAGE', 'STORE_MANAGE') && (store().Type === 'SHOP' || store().StoreID === 'HQ')) t.push(['shop', 'Online shop']);
-  if (can('CATEGORY_MANAGE') && feature('Money')) t.push(['categories', 'Categories']);
+  if ((can('CATEGORY_MANAGE') && feature('Money')) || can('PRODUCT_MANAGE')) t.push(['categories', 'Categories']);
   if (canChangeFeatures()) t.push(['features', 'Features']);
   if (can('SETTINGS_MANAGE')) t.push(['settings', 'Owner settings']);
   return t;
 }
 
 /* ---------- Admin → Categories (expense & income) ---------- */
-function adminCategories() {
-  if (!S.cats && !S.ui.catLoading && S.session.token) setTimeout(loadCats, 0);
-  if (!S.cats) return `<div class="card empty">${S.ui.catLoading || S.session.token ? 'Loading…' : 'Needs internet — log in again while connected.'}</div>`;
-  const t = S.ui.catType || 'EXPENSE';
-  const list = S.cats.filter((c) => c.type === t).sort((a, b) => (a.active === b.active ? a.name.localeCompare(b.name) : a.active ? -1 : 1));
-  const locked = ['Contract Income', 'Delivery Fees'];
-  return `<div class="seg" style="margin-bottom:.8rem"><button class="${t === 'EXPENSE' ? 'on' : ''}" data-act="cat-type" data-t="EXPENSE">Expenses (${S.cats.filter((c) => c.type === 'EXPENSE' && c.active).length})</button>
-      <button class="${t === 'INCOME' ? 'on' : ''}" data-act="cat-type" data-t="INCOME">Income (${S.cats.filter((c) => c.type === 'INCOME' && c.active).length})</button></div>
-    <div class="card"><h3>Add a${t === 'EXPENSE' ? 'n expense' : 'n income'} category</h3>
-      <form data-form="cat-add" class="row" style="gap:.5rem;flex-wrap:wrap;align-items:flex-end">
-        <div class="field grow" style="margin:0;min-width:200px"><label>Name</label><input name="name" type="text" maxlength="40" required placeholder="${t === 'EXPENSE' ? 'e.g. Tape measures' : 'e.g. Embroidery orders'}"></div>
-        <label class="check" style="margin:0 0 .6rem"><input type="checkbox" name="nip"> Not counted in profit (loans, owner money)</label>
-        <button class="btn primary" type="submit">${icon('plus', 'sm')} Add</button></form></div>
-    <div class="card" style="margin-top:1rem"><h3>${t === 'EXPENSE' ? 'Expense' : 'Income'} categories</h3>
-      <p class="muted small" style="margin-top:-.3rem">Hidden categories are not offered when recording, but past entries keep them. Renaming also renames past entries.</p>
-      ${list.map((c) => `<div class="list-item cat-item ${c.active ? '' : 'off'}"><span class="grow"><b>${esc(c.name)}</b>
-          ${c.notInProfit ? ' <span class="badge warn">not in profit</span>' : ''}${c.active ? '' : ' <span class="badge">hidden</span>'}</span>
-        <span class="cat-acts">${locked.indexOf(c.name) < 0 ? `<button class="btn sm ghost" data-act="cat-rename" data-n="${esc(c.name)}">Rename</button>` : ''}
-        <button class="btn sm ghost" data-act="cat-nip" data-n="${esc(c.name)}">${c.notInProfit ? 'Count in profit' : 'Leave out of profit'}</button>
-        <button class="btn sm ${c.active ? 'ghost' : 'primary'}" data-act="cat-hide" data-n="${esc(c.name)}">${c.active ? 'Hide' : 'Show'}</button></span></div>`).join('')}</div>`;
-}
+/* adminCategories(): see v2.1.1 below */
 async function loadCats() {
   S.ui.catLoading = true;
   try { S.cats = (await adminCall('categoryList', {})).categories; } catch (e) { toast(e.message, 'bad'); }
   S.ui.catLoading = false; render();
 }
-async function saveCat(body, msg) {
-  try {
-    const r = await adminCall('categorySave', Object.assign({ type: S.ui.catType || 'EXPENSE' }, body));
-    S.cats = r.categories;
-    // devices offer only active money categories; update this phone now (others get it at their next sync)
-    S.snap.categories = (S.snap.categories || []).filter((c) => c.Type !== 'EXPENSE' && c.Type !== 'INCOME')
-      .concat(r.categories.filter((c) => c.active).map((c) => ({ Type: c.type, Name: c.name, Active: true, NotInProfit: c.notInProfit })));
-    persist.snap(); S.money = undefined;
-    toast(msg, 'ok'); render(); return true;
-  } catch (e) { toast(e.message, 'bad'); return false; }
-}
+/* saveCat(): see v2.1.1 below */
 function catRenameModal() {
   return `<div class="modal-head"><h2>Rename category</h2><button class="btn ghost icon" data-act="close">${icon('x')}</button></div>
     <form data-form="cat-rename"><div class="field"><label>New name for “${esc(S.ui.catEdit)}”</label><input name="name" type="text" maxlength="40" required value="${esc(S.ui.catEdit)}"></div>
@@ -2382,32 +2309,9 @@ function adminRate() {
     <p class="muted small">Sales already recorded keep the rate they were made at.</p></div>`;
 }
 
-function adminStores() {
-  const stores = S.snap.stores || [];
-  return `<div class="row between" style="margin-bottom:.6rem"><span class="muted">${stores.length} location(s)</span>
-      ${can('STORE_MANAGE') && feature('MultiStore') ? `<button class="btn primary" data-act="store-new">${icon('plus', 'sm')} New store</button>` : ''}</div>
-    <div class="card table-wrap"><table><thead><tr><th>Code</th><th>Name</th><th>Type</th><th>Rate</th><th>Status</th><th></th></tr></thead><tbody>
-    ${stores.map((s) => `<tr><td><span class="store-dot" style="background:${esc(s.Color || setting('ThemeColor') || '#0F766E')}"></span><b>${esc(s.Code)}</b></td><td>${esc(s.Name)}<div class="muted small">${esc(s.Address || '')}</div></td><td>${esc(s.Type)}</td>
-      <td class="num">${s.Rate ? esc(s.Rate) : '<span class="muted">global</span>'}</td><td><span class="badge ${s.Status === 'ACTIVE' ? 'ok' : 'bad'}">${esc(s.Status)}</span></td>
-      <td class="right">${can('STORE_MANAGE') ? `<button class="btn sm" data-act="store-color" data-id="${esc(s.StoreID)}">${icon('palette', 'sm')} Colour</button>` : ''}
-        ${can('STORE_MANAGE') && s.Status === 'ACTIVE' ? `<button class="btn sm danger" data-act="store-close" data-id="${esc(s.StoreID)}">Close</button>` : ''}
-        ${can('STORE_MANAGE') && s.Status !== 'ACTIVE' ? `<button class="btn sm" data-act="store-reopen" data-id="${esc(s.StoreID)}">Reopen</button>` : ''}</td></tr>`).join('')}
-    </tbody></table></div>`;
-}
+/* adminStores(): see v2.1.1 below */
 
-function storeForm() {
-  const wh = bool(setting('WarehouseEnabled'));
-  return `<div class="modal-head"><h2>New store</h2><button class="btn ghost icon" data-act="close">${icon('x')}</button></div>
-    <form data-form="store">
-      <div class="field"><label>Store name</label><input name="name" type="text" required placeholder="e.g. Duala Market Shop"></div>
-      <div class="grid2"><div class="field"><label>Type</label><select name="type"><option value="SHOP">Shop (sells)</option>${wh ? '<option value="WAREHOUSE">Warehouse (holds & dispatches)</option>' : ''}</select></div>
-        <div class="field"><label>Phone</label><input name="phone" type="tel"></div></div>
-      <div class="field"><label>Address / location</label><input name="address" type="text"></div>
-      ${setting('RateMode') === 'PER_STORE' ? '<div class="field"><label>Starting exchange rate (optional)</label><input name="rate" type="number" step="any"></div>' : ''}
-      <div class="field"><label>Store colour</label>${colorPicker('color', '')}</div>
-      <p class="muted small">Next: add staff in Users, then create a device setup code for this store.</p>
-      <button class="btn primary block" type="submit">Create store</button></form>`;
-}
+/* storeForm(): see v2.1.1 below */
 
 function colorPicker(name, value) {
   const v = (value || '').toUpperCase();
@@ -2501,7 +2405,7 @@ function adminProducts() {
   const pm = can('PRODUCT_MANAGE');
   return `<div class="row between" style="margin-bottom:.6rem;flex-wrap:wrap;gap:.5rem"><span class="muted">${list.length} product(s) in the shared catalog</span>
       <span class="row" style="gap:.4rem">${pm && !sel ? `<button class="btn" data-act="grp-start">${icon('palette', 'sm')} Put together as colours</button>` : ''}
-      ${pm ? `<button class="btn primary" data-act="np-open">${icon('plus', 'sm')} New product</button>` : ''}</span></div>
+      ${pm ? `<button class="btn primary" data-act="np-open">${icon('plus', 'sm')} New ${esc(lc(L('product')))}</button>` : ''}</span></div>
     ${sel ? `<div class="grp-bar"><span>${icon('palette', 'sm')} Tick the products that are the <b>same item in different colours / sizes</b> (e.g. Ankara blue, Ankara red). <b>${sel.length}</b> ticked.</span>
       <span class="row" style="gap:.4rem"><button class="btn ghost sm" data-act="grp-cancel">Cancel</button><button class="btn primary sm" data-act="grp-next" ${sel.length < 2 ? 'disabled' : ''}>Next</button></span></div>` : ''}
     <div class="card table-wrap"><table><thead><tr>${sel ? '<th></th>' : ''}<th>Product</th><th>Category</th>${showCost ? '<th class="right">Cost</th>' : ''}<th class="right">Price</th><th class="right">Reorder</th><th></th></tr></thead><tbody>
@@ -2556,28 +2460,7 @@ const GRP_FORMS = {
   }
 };
 
-function productForm(p) {
-  p = p || { PriceCurrency: 'USD', Status: 'ACTIVE' };
-  const cats = (S.snap.categories || []).filter((c) => c.Type === 'PRODUCT');
-  return `<div class="modal-head"><h2>${p.ProductID ? 'Edit product' : 'New product'}</h2><button class="btn ghost icon" data-act="close">${icon('x')}</button></div>
-    <form data-form="product" data-id="${esc(p.ProductID || '')}">
-      <div class="field"><label>Name</label><input name="name" type="text" required value="${esc(p.Name || '')}"></div>
-      <div class="grid2"><div class="field"><label>Category</label><select name="category">${cats.map((c) => `<option ${c.Name === p.Category ? 'selected' : ''}>${esc(c.Name)}</option>`).join('')}</select></div>
-        <div class="field"><label>Sold by (unit)</label><input name="unit" type="text" list="p-units" value="${esc(p.Unit || 'piece')}"><datalist id="p-units">${['piece', 'yard', 'set', 'pair', 'dozen', 'roll', 'bundle'].map((u) => `<option value="${u}">`).join('')}</datalist>
-          <div class="muted small">What one sale counts: "yard" for fabric by the yard, "piece" for a hat. The price is for 1 of these.</div></div></div>
-      <div class="grid3"><div class="field"><label>Currency</label><select name="priceCurrency"><option ${p.PriceCurrency === 'USD' ? 'selected' : ''}>USD</option><option ${p.PriceCurrency === 'LRD' ? 'selected' : ''}>LRD</option></select></div>
-        ${can('VIEW_COST_PROFIT') ? `<div class="field"><label>Cost price</label><input name="costPrice" type="number" step="any" value="${esc(p.CostPrice === undefined ? '' : p.CostPrice)}"></div>` : '<div></div>'}
-        <div class="field"><label>Selling price</label><input name="sellingPrice" type="number" step="any" required value="${esc(p.SellingPrice || '')}"></div></div>
-      <div class="grid3"><div class="field"><label>SKU</label><input name="sku" type="text" value="${esc(p.SKU || '')}"></div>
-        <div class="field"><label>Barcode</label><input name="barcode" type="text" value="${esc(p.Barcode || '')}"></div>
-        <div class="field"><label>Reorder level</label><input name="reorderLevel" type="number" step="any" value="${esc(p.ReorderLevel || '')}"></div></div>
-      ${p.GroupID ? `<div class="grid2"><div class="field"><label>${esc(optWord(p))}</label><input name="colour" type="text" value="${esc(p.Colour || '')}" maxlength="30"></div>
-        <div class="field"><label>Size</label><input name="size" type="text" value="${esc(p.Size || '')}" maxlength="30"></div></div>` : ''}
-      <div class="grid2"><div class="field"><label>Yards in a full piece <span class="muted small">(empty = not sold by the piece)</span></label><input name="pieceYards" type="number" step="any" min="0" value="${esc(p.PieceYards || '')}"></div>
-        <div class="field"><label>Price of a full piece</label><input name="piecePrice" type="number" step="any" min="0" value="${esc(p.PiecePrice || '')}"></div></div>
-      <div class="field"><label>Status</label><select name="status"><option ${p.Status === 'ACTIVE' ? 'selected' : ''}>ACTIVE</option><option ${p.Status === 'INACTIVE' ? 'selected' : ''}>INACTIVE</option></select></div>
-      <button class="btn primary block" type="submit">Save product</button></form>`;
-}
+/* productForm(): see v2.1.1 below */
 
 /* ---------- New product: everything at once (details, photo, online shop, stock on hand) ---------- */
 function openingStockMode() {
@@ -2587,12 +2470,12 @@ function openingStockMode() {
   return '';
 }
 function newProductModal() {
-  const d = S.ui.npLast || { category: '', currency: 'USD', unit: 'piece', showOnline: true };
+  const d = S.ui.npLast || { category: '', currency: 'USD', unit: '', showOnline: true };
   const cats = (S.snap.categories || []).filter((c) => c.Type === 'PRODUCT');
   const stockMode = openingStockMode();
   const shopOn = feature('OnlineShop');
   const ph = S.ui.npPhoto;
-  return `<div class="modal-head"><h2>New product</h2><button class="btn ghost icon" data-act="close">${icon('x')}</button></div>
+  return `<div class="modal-head"><h2>New ${esc(lc(L('product')))}</h2><button class="btn ghost icon" data-act="close">${icon('x')}</button></div>
     <form data-form="new-product" class="np">
       <div class="np-photo">
         <div class="np-pic">${ph ? `<img src="${ph}" alt="">` : `<span>${icon('image')}</span>`}</div>
@@ -2604,8 +2487,8 @@ function newProductModal() {
         <input type="file" id="np-gallery" accept="image/*" hidden><input type="file" id="np-camera" accept="image/*" capture="environment" hidden>
       </div>
       <div class="field"><label>Product name</label><input name="name" type="text" required placeholder="e.g. Super Wax Print, blue (6 yards)"></div>
-      <div class="grid2"><div class="field"><label>Category</label><select name="category">${cats.map((c) => `<option ${c.Name === d.category ? 'selected' : ''}>${esc(c.Name)}</option>`).join('')}</select></div>
-        <div class="field"><label>Sold by (unit)</label><input name="unit" type="text" list="np-units" value="${esc(d.unit)}"><datalist id="np-units">${['piece', 'yard', 'set', 'pair', 'dozen', 'roll', 'bundle'].map((u) => `<option value="${u}">`).join('')}</datalist></div></div>
+      <div class="grid2"><div class="field"><label>Category</label>${catSelect(cats, d.category)}</div>
+        ${unitSelect(d.category && cats.some((c) => c.Name === d.category) ? d.category : (cats[0] || {}).Name, d.unit)}</div>
       <div class="np-opts">
         <label class="check"><input type="checkbox" data-act="np-flag" data-k="npHasVar" ${S.ui.npHasVar ? 'checked' : ''}><span>Comes in <b>colours, patterns, designs or sizes</b> — each with its own stock</span></label>
         <label class="check"><input type="checkbox" data-act="np-flag" data-k="npPiece" ${S.ui.npPiece ? 'checked' : ''}><span>Also sold as a <b>full piece</b> (e.g. 6 yards) at a piece price</span></label></div>
@@ -2655,6 +2538,7 @@ function npRefresh(skipRead) {
   const g = $('form[data-form=new-product]');
   Object.keys(vals).forEach((k) => { const e = g.elements[k]; if (!e) return; if (e.type === 'checkbox') e.checked = vals[k]; else e.value = vals[k]; });
   if (open) g.querySelector('details').open = true;
+  if (g.elements.unit && g.elements.unit.value === '__other') g.elements.unit_other.style.display = '';
 }
 function npVariantsBlock() {
   const rows = S.ui.npVars && S.ui.npVars.length ? S.ui.npVars : (S.ui.npVars = [{}, {}]);
@@ -2723,7 +2607,7 @@ const NP_FORMS = {
     if (!navigator.onLine) { toast('Adding a new product needs internet', 'bad'); return; }
     const v = (n) => (f.elements[n] ? f.elements[n].value.trim() : '');
     const ck = (n) => !!(f.elements[n] && f.elements[n].checked);
-    const body = { name: v('name'), category: v('category'), unit: v('unit') || 'piece', priceCurrency: v('priceCurrency'), sellingPrice: num(v('sellingPrice')),
+    const body = { name: v('name'), category: v('category'), unit: readUnit(f) || 'piece', priceCurrency: v('priceCurrency'), sellingPrice: num(v('sellingPrice')),
       reorderLevel: num(v('reorderLevel')), sku: v('sku'), barcode: v('barcode'), status: 'ACTIVE' };
     const hasVar = !!S.ui.npHasVar; const diff = hasVar && !!S.ui.npDiffPrice;
     let vars = [];
@@ -2817,7 +2701,7 @@ function storePriceForm(p) {
 
 function adminSettings() {
   const list = S.admin.settings || [];
-  return `<div class="card"><form data-form="settings">${list.filter((s) => s.Key !== 'GlobalRate' && !/^Feature/.test(s.Key) && s.Key !== 'ManagersCanChangeFeatures').map((s) => {
+  return `${payTypesCard()}<div class="card" style="margin-top:1rem"><form data-form="settings">${list.filter((s) => s.Key !== 'GlobalRate' && s.Key !== 'PaymentTypes' && !/^Feature/.test(s.Key) && s.Key !== 'ManagersCanChangeFeatures').map((s) => {
     const dis = bool(s.OwnerOnly) && !isOwner() ? 'disabled' : '';
     let input;
     if (typeof s.Value === 'boolean') input = `<label class="check"><input type="checkbox" name="${esc(s.Key)}" ${s.Value ? 'checked' : ''} ${dis}> ${s.Value ? 'On' : 'Off'}</label>`;
@@ -2835,7 +2719,8 @@ const SETTING_LABELS = {
   WarehouseEnabled: 'Use warehouses', ShopToShopTransfers: 'Shop-to-shop transfers', TransferApproval: 'Transfers need approval',
   ShopsBuyFromSuppliers: 'Shops can buy from suppliers', UpdateCostOnIntake: 'Update cost on each delivery',
   DiscountLimitPct: 'Discount limit (%)', AllowNegativeStock: 'Allow selling at zero stock', LowStockDefault: 'Default low-stock level',
-  ReceiptFooterDefault: 'Default receipt footer', ShopURL: 'Online shop address (ShopURL)'
+  ReceiptFooterDefault: 'Default receipt footer', ShopURL: 'Online shop address (ShopURL)',
+  BroughtForward: 'Brought forward (monthly cash book)', LabelProducts: 'Word for products', LabelCustomers: 'Word for customers'
 };
 
 async function loadAdmin() {
@@ -3047,7 +2932,7 @@ const ACT = {
   'co-method': (el) => { co.method = el.dataset.m; refreshModal(); },
   'co-quick': (el) => { const i = $('#co-amt'); const cur = num(i.value); i.value = co._quicked ? cur + num(el.dataset.v) : num(el.dataset.v); co._quicked = true; const lv = $('#co-live'); if (lv) lv.innerHTML = coLive(i.value); },
   'co-add': () => {
-    const m = METHODS.find((x) => x[0] === co.method);
+    const m = payTypes().find((x) => x[0] === co.method);
     const amt = num($('#co-amt').value);
     if (!(amt > 0)) { toast('Enter an amount', 'bad'); return; }
     co.tenders.push({ method: m[0], currency: m[2], amount: amt, reference: $('#co-ref') ? $('#co-ref').value.trim() : '' });
@@ -3060,7 +2945,7 @@ const ACT = {
     // one tap: if nothing was added yet, the amount typed counts as the payment
     const amtEl = $('#co-amt');
     if (amtEl && coPaid().remainUSD > 0.005) {
-      const m = METHODS.find((x) => x[0] === co.method);
+      const m = payTypes().find((x) => x[0] === co.method);
       const amt = num(amtEl.value);
       const usd = m[2] === 'USD' ? amt : amt / rate();
       if (!(amt > 0)) { toast('Enter the amount received', 'bad'); return; }
@@ -3305,6 +3190,7 @@ const FORMS = {
     const amt = num(f.amount.value);
     if (!(amt > 0)) { toast('Enter an amount', 'bad'); return; }
     const data = { category: f.category.value, description: f.description.value.trim(), currency: f.currency.value, amount: amt };
+    const pot = f.querySelector('input[name=pot]:checked'); if (pot && pot.value !== 'cash') data.pot = pot.value;
     if (t === 'expense') data.paidTo = f.party.value.trim(); else data.receivedFrom = f.party.value.trim();
     enqueue(t, data);
     toast((t === 'expense' ? 'Expense' : 'Income') + ' saved', 'ok');
@@ -3565,7 +3451,8 @@ function saleDoc(r) {
   const totals = [];
   if (num(r.discountUSD)) totals.push(['Discount', '−' + fmtUSD(r.discountUSD)]);
   totals.push(['TOTAL USD', fmtUSD(total), 'big'], ['TOTAL LRD', fmtLRD(total * rt), 'hl'], ['Rate', '1 USD = ' + rt + ' LRD']);
-  const pays = (r.payments || []).map((p) => [PAY_LABEL[p.method] || p.method, fmtCur(p.amount, p.currency)]);
+  const pays = (r.payments || []).map((p) => [payLabel(p.method) + (p.reference ? ' · ref. ' + p.reference : ''), fmtCur(p.amount, p.currency)]);
+  if (r.discountReason && num(r.discountUSD)) totals.splice(totals.length - 3, 0, ['Discount reason', r.discountReason]);
   if (changeUSD > 0.004) pays.push(['Change', r.changeCurrency === 'USD' ? fmtUSD(changeUSD) : fmtLRD(changeUSD * rt)]);
   return { kind: 'RECEIPT', no: r.receiptNo, storeId: st.StoreID, date: r.timestamp, filename: 'Receipt-' + r.receiptNo,
     meta: [['Date', fmtDate(r.timestamp)], ['Served by', userName(r.userId)]], to: cust, lines, totals, pays,
@@ -3589,7 +3476,7 @@ function contractDoc(c, kind) {
   const meta = inv
     ? [['Invoice no.', no], ['Date', fmtDay(c.InvoiceDate)], ['Due', fmtDay(c.DueDate)], ['Quotation', c.QuoteNo]]
     : [['Quotation no.', no], ['Date', fmtDay(c.QuoteDate)], ['Valid until', fmtDay(c.ValidUntil)]];
-  const pays = inv ? (c.Payments || []).filter((p) => p.Status !== 'VOID').map((p) => [fmtDay(p.Timestamp) + ' · ' + (PAY_LABEL[p.Method] || p.Method) + ' · ' + p.ReceiptNo, fmtCur(p.Amount, p.Currency)]) : [];
+  const pays = inv ? (c.Payments || []).filter((p) => p.Status !== 'VOID').map((p) => [fmtDay(p.Timestamp) + ' · ' + payLabel(p.Method) + ' · ' + p.ReceiptNo, fmtCur(p.Amount, p.Currency)]) : [];
   const b = docBrand(c.StoreID);
   return { kind: inv ? 'INVOICE' : 'QUOTATION', no, storeId: c.StoreID, date: inv ? c.InvoiceDate : c.QuoteDate, filename: (inv ? 'Invoice-' : 'Quotation-') + no,
     meta, to: { name: c.CustomerName, phone: c.CustomerPhone, email: c.CustomerEmail, address: c.CustomerAddress }, job: c.Title,
@@ -3610,7 +3497,7 @@ function paymentDoc(c, p) {
   return { kind: 'PAYMENT RECEIPT', no: p.ReceiptNo, storeId: c.StoreID, date: p.Timestamp, filename: 'Receipt-' + p.ReceiptNo,
     meta: [['Receipt no.', p.ReceiptNo], ['Date', fmtDay(p.Timestamp)], ['For invoice', c.InvoiceNo]],
     to: { name: c.CustomerName, phone: c.CustomerPhone, email: c.CustomerEmail, address: c.CustomerAddress }, job: c.Title,
-    lines: [{ desc: 'Payment received — ' + (PAY_LABEL[p.Method] || p.Method) + (p.Reference ? ' (ref. ' + p.Reference + ')' : ''), qty: 1, unit: '', price: p.Amount, cur: p.Currency, total: p.Amount }],
+    lines: [{ desc: 'Payment received — ' + payLabel(p.Method) + (p.Reference ? ' (ref. ' + p.Reference + ')' : ''), qty: 1, unit: '', price: p.Amount, cur: p.Currency, total: p.Amount }],
     totals: [['Amount received', fmtCur(p.Amount, p.Currency), 'big'], ...(p.Currency !== cur ? [['Counted as', fmtCur(p.AmountInContract, cur)]] : []),
       ['Invoice total', fmtCur(c.Total, cur)], ['Paid to date', fmtCur(after, cur)], ['Balance', fmtCur(bal, cur), 'hl']],
     pays: [], stamp: p.Status === 'VOID' ? 'VOID' : (bal <= 0.01 ? 'PAID' : ''), footer: setting('DocFooter') || 'Thank you!',
@@ -3955,7 +3842,7 @@ function contractDetail(c) {
       ${c.Notes ? `<p class="muted" style="white-space:pre-line">${esc(c.Notes)}</p>` : ''}</div>
     <div class="card" style="margin-top:1rem"><h3>Payments</h3>
       ${(c.Payments || []).length ? c.Payments.map((p) => `<div class="list-item ${p.Status === 'VOID' ? 'muted' : ''}">${icon('receipt')}
-        <span class="grow"><b>${esc(p.ReceiptNo)}</b> ${p.Status === 'VOID' ? '<span class="badge bad">void</span>' : ''}<div class="muted small">${fmtDate(p.Timestamp)} · ${esc(PAY_LABEL[p.Method] || p.Method)}${p.Reference ? ' · ' + esc(p.Reference) : ''}</div></span>
+        <span class="grow"><b>${esc(p.ReceiptNo)}</b> ${p.Status === 'VOID' ? '<span class="badge bad">void</span>' : ''}<div class="muted small">${fmtDate(p.Timestamp)} · ${escpayLabel(p.Method)}${p.Reference ? ' · ' + esc(p.Reference) : ''}</div></span>
         <b class="num">${fmtCur(p.Amount, p.Currency)}</b>
         <button class="btn sm" data-act="con-receipt" data-id="${esc(p.PaymentID)}">${icon('printer', 'sm')} Receipt</button>
         ${p.Status !== 'VOID' ? `<button class="btn sm ghost" data-act="con-void" data-id="${esc(p.PaymentID)}">Void</button>` : ''}</div>`).join('')
@@ -4018,7 +3905,8 @@ function readConForm() {
 function payModal() {
   const c = conById(S.ui.conId);
   const m = S.ui.payMethod || (c.Currency === 'USD' ? 'USD_CASH' : 'LRD_CASH');
-  const fixed = m === 'USD_CASH' ? 'USD' : m === 'LRD_CASH' ? 'LRD' : '';
+  const mt = payTypes().find((x) => x[0] === m) || [m, m, ''];
+  const fixed = m === 'BANK' ? '' : (mt[2] || '');
   const cur = fixed || S.ui.payCur || c.Currency;
   const want = !num(c.Paid) && num(c.DepositDue) ? num(c.DepositDue) : num(c.Balance);
   const rt = rate();
@@ -4026,11 +3914,11 @@ function payModal() {
   return `<div class="modal-head"><h2>Payment for ${esc(c.InvoiceNo)}</h2><button class="btn ghost icon" data-act="close">${icon('x')}</button></div>
     <p class="muted">Balance <b>${fmtCur(c.Balance, c.Currency)}</b>${!num(c.Paid) && num(c.DepositDue) ? ` · deposit asked <b>${fmtCur(c.DepositDue, c.Currency)}</b>` : ''}</p>
     <form data-form="con-pay">
-      <div class="field"><label>How did they pay?</label><div class="tabs" style="margin:0">${['USD_CASH', 'LRD_CASH', 'MOMO_MTN', 'MOMO_ORANGE', 'BANK'].map((k) => `<button type="button" class="tab ${m === k ? 'on' : ''}" data-act="pay-method" data-m="${k}">${PAY_LABEL[k]}</button>`).join('')}</div></div>
+      <div class="field"><label>How did they pay?</label><div class="tabs" style="margin:0">${payTypes().filter((x) => x[5] && x[4] !== 'credit').map((x) => `<button type="button" class="tab ${m === x[0] ? 'on' : ''}" data-act="pay-method" data-m="${x[0]}">${esc(x[1])}</button>`).join('')}</div></div>
       ${fixed ? '' : `<div class="field"><label>Currency</label><div class="tabs" style="margin:0">${['USD', 'LRD'].map((k) => `<button type="button" class="tab ${cur === k ? 'on' : ''}" data-act="pay-cur" data-c="${k}">${k}</button>`).join('')}</div></div>`}
       <div class="field"><label>Amount (${cur})</label><input name="amount" type="number" step="any" min="0" required value="${cur === 'USD' ? r2(suggest) : Math.round(suggest)}"></div>
       ${cur !== c.Currency ? `<p class="muted small">Counted at today's rate: 1 USD = ${rt} LRD.</p>` : ''}
-      ${fixed ? '' : '<div class="field"><label>Transaction / reference no.</label><input name="reference" type="text"></div>'}
+      ${mt[4] === 'cash' ? '' : '<div class="field"><label>Transaction / reference no.</label><input name="reference" type="text"></div>'}
       <div class="field"><label>Note (optional)</label><input name="note" type="text"></div>
       <button class="btn primary block" type="submit">${icon('check', 'sm')} Save payment and make receipt</button></form>`;
 }
@@ -4104,7 +3992,8 @@ Object.assign(FORMS, {
   'con-pay': async (f) => {
     const c = conById(S.ui.conId);
     const m = S.ui.payMethod || (c.Currency === 'USD' ? 'USD_CASH' : 'LRD_CASH');
-    const cur = m === 'USD_CASH' ? 'USD' : m === 'LRD_CASH' ? 'LRD' : (S.ui.payCur || c.Currency);
+    const mt = payTypes().find((x) => x[0] === m);
+    const cur = m !== 'BANK' && mt && mt[2] ? mt[2] : (S.ui.payCur || c.Currency);
     try {
       const r = await adminCall('contractPay', { contractId: c.ContractID, method: m, currency: cur, amount: num(f.amount.value),
         reference: f.reference ? f.reference.value.trim() : '', note: f.note.value.trim(), clientRef: S.ui.payRef });
@@ -4189,4 +4078,767 @@ function intakeSimple() {
       <label>Items</label>${linesEditor('intake')}
       <button class="btn primary block" type="submit">Add to stock</button></form>`;
 }
+/* =====================================================================
+ * v2.1.1 — payment types, business types and units, first-run shop, discounts, credit approval,
+ * stock history, Add/Remove stock, full product edit, product categories, cash book, orders
+ * ===================================================================== */
+
+/* ---------- payment types ---------- */
+const PAY_DEFAULTS = [
+  ['USD_CASH', 'USD cash', 'USD', 'cash', true], ['LRD_CASH', 'LRD cash', 'LRD', 'cash', true], ['MOMO_MTN', 'MTN MoMo LRD', 'LRD', 'mobile', true],
+  ['MOMO_MTN_USD', 'MTN MoMo USD', 'USD', 'mobile', false], ['MOMO_ORANGE', 'Orange Money LRD', 'LRD', 'mobile', true],
+  ['MOMO_ORANGE_USD', 'Orange Money USD', 'USD', 'mobile', false], ['BANK_LRD', 'Bank transfer LRD', 'LRD', 'bank', false],
+  ['BANK_USD', 'Bank transfer USD', 'USD', 'bank', false], ['CREDIT', 'On credit', '', 'credit', true]
+];
+const KIND_ICON = { cash: 'cash', mobile: 'phone', bank: 'bank', credit: 'book' };
+const POT_NAMES = [['cash', 'Cash'], ['mobile', 'Mobile money'], ['bank', 'Bank']];
+/** All payment types as [code, name, currency, icon, kind, active]. Credit is shown in USD (its amount is counted in USD). */
+function payTypes() {
+  const list = (S.snap && S.snap.paymentTypes) || PAY_DEFAULTS.map((d) => ({ code: d[0], name: d[1], currency: d[2], kind: d[3], active: d[4] }));
+  return list.map((t) => [t.code, t.name, t.currency || (t.kind === 'credit' ? 'USD' : 'LRD'), KIND_ICON[t.kind] || 'cash', t.kind, t.active !== false]);
+}
+const OLD_PAY_LABEL = { MOMO_MTN: 'MTN MoMo', MOMO_ORANGE: 'Orange Money', BANK: 'Bank transfer' };
+function payLabel(code) { const t = payTypes().find((x) => x[0] === code); return t ? t[1] : (OLD_PAY_LABEL[code] || PAY_LABEL[code] || code); }
+const isRefKind = (m) => m && (m[4] === 'mobile' || m[4] === 'bank');
+function firstActiveMethod() {
+  const a = payTypes().filter((x) => x[5] && x[4] !== 'credit');
+  return (a.find((x) => x[0] === 'LRD_CASH') || a[0] || ['LRD_CASH'])[0];
+}
+
+/* ---------- words (labels) and units from the business type ---------- */
+function L(k) {
+  const l = (S.snap && S.snap.packs && S.snap.packs.labels) || {};
+  return l[k] || { product: 'Product', products: 'Products', customer: 'Customer', customers: 'Customers' }[k];
+}
+const lc = (s) => String(s || '').toLowerCase();
+const bizTypes = () => (S.snap && S.snap.packs && S.snap.packs.types) || [];
+const bizType = (id) => bizTypes().find((t) => t.id === id);
+const itemTypes = () => (S.snap && S.snap.packs && S.snap.packs.itemTypes) || [{ id: 'GENERAL', name: 'General goods', units: ['piece', 'pack', 'carton', 'dozen', 'set', 'bundle', 'box'] }];
+function itemTypeOf(cat) {
+  const c = (S.snap.categories || []).find((x) => x.Type === 'PRODUCT' && x.Name === cat);
+  return (c && c.ItemType) || 'GENERAL';
+}
+/** "Sold by" choices for a category: its item type's units, then the shop's business-type units. */
+function unitsFor(cat, keep) {
+  const it = itemTypes().find((t) => t.id === itemTypeOf(cat)) || itemTypes()[0];
+  const out = [];
+  (it.units || []).concat((S.snap.packs && S.snap.packs.storeUnits) || []).forEach((u) => { if (out.indexOf(u) < 0) out.push(u); });
+  if (keep && out.indexOf(keep) < 0) out.unshift(keep);
+  return out;
+}
+function unitOptions(cat, value) {
+  const us = unitsFor(cat, value);
+  return us.map((u) => `<option ${u === value ? 'selected' : ''}>${esc(u)}</option>`).join('') + '<option value="__other">Other…</option>';
+}
+/** A real dropdown (the datalist arrow does nothing on Android) + "Other…" that opens a text box. */
+function unitSelect(cat, value) {
+  value = value || unitsFor(cat)[0] || 'piece';
+  return `<div class="field" data-units><label>Sold by (unit)</label><select name="unit" data-input="unit-pick">${unitOptions(cat, value)}</select>
+    <input name="unit_other" type="text" maxlength="30" placeholder="Type the unit, e.g. bucket" style="display:none;margin-top:.4rem">
+    <div class="muted small">What one sale counts. The price is for 1 of these.</div></div>`;
+}
+function readUnit(f) {
+  const s = f.elements.unit; if (!s) return '';
+  if (s.value === '__other') return (f.elements.unit_other.value || '').trim();
+  return String(s.value || '').trim();
+}
+function catSelect(cats, value, extra) {
+  return `<select name="category" data-input="unit-cat" ${extra || ''}>${cats.map((c) => `<option ${c.Name === value ? 'selected' : ''}>${esc(c.Name)}</option>`).join('')}</select>`;
+}
+const productCats = () => (S.snap.categories || []).filter((c) => c.Type === 'PRODUCT');
+
+/* ---------- discounts ---------- */
+function discountAsk() {
+  const t = cartTotals();
+  const lim = num(setting('DiscountLimitPct'));
+  const unlimited = can('POS_DISCOUNT_UNLIMITED');
+  const v = prompt('Discount — enter a % (e.g. 5%) or an amount in USD (e.g. 2.50). 100% = give it away free.' + (unlimited ? '' : '\nMaximum ' + lim + '%'), '');
+  if (v === null) return;
+  let usd = /%$/.test(v.trim()) ? t.sub * num(v.replace('%', '')) / 100 : num(v);
+  usd = Math.min(Math.max(0, usd), t.sub);
+  const pct = t.sub ? usd / t.sub * 100 : 0;
+  S.cart.discountReason = '';
+  if (pct > lim + 0.001) {
+    if (!unlimited) { toast('Discount above ' + lim + '% needs the owner or a manager' + (S.session.offline ? ' (online)' : ''), 'bad'); return; }
+    if (!confirm('This discount is ' + Math.round(pct * 10) / 10 + '% — above the shop\'s limit of ' + lim + '%.\nThe owner will see it in Reports → Discounts above limit.\n\nGive it?')) return;
+    let why = '';
+    while (!why) {
+      why = prompt('Short reason for this discount (required), e.g. "Old stock", "Gift for pastor":', '');
+      if (why === null) return;
+      why = why.trim();
+    }
+    S.cart.discountReason = why.slice(0, 200);
+  }
+  S.cart.discountUSD = r2(usd);
+  render();
+}
+
+/* ---------- checkout ---------- */
+function checkoutModal() {
+  const { t, paidUSD, remainUSD } = coPaid();
+  const all = payTypes();
+  const methods = all.filter((x) => x[5] && (x[4] !== 'credit' || (can('CREDIT_SALE') && feature('Credit'))));
+  if (!methods.some((x) => x[0] === co.method) && methods.length) co.method = methods[0][0];
+  const m = all.find((x) => x[0] === co.method) || methods[0];
+  const remainInCur = m[2] === 'USD' ? Math.max(0, remainUSD) : Math.max(0, remainUSD * rate());
+  const suggest = m[2] === 'USD' ? r2(remainInCur) : Math.ceil(remainInCur);
+  const cust = S.cart.customerId ? customers().find((c) => c.CustomerID === S.cart.customerId) : null;
+  const change = -remainUSD;
+  const done = remainUSD <= 0.005;
+  const free = t.total <= 0.005;
+  const over = creditOver();
+  return `<div class="modal-head"><h2>${free ? 'Free sale' : 'Take payment'}</h2><button class="btn ghost icon" data-act="close">${icon('x')}</button></div>
+    <div class="due"><div class="usd">${fmtUSD(t.total)}</div><div class="lrd">${fmtLRD(t.totalLRD)} · rate ${rate()}</div></div>
+    ${free ? `<div class="card flat" style="background:var(--warn-soft);border-color:transparent">${icon('alert', 'sm')} Nothing to pay: the discount covers everything${S.cart.discountReason ? ' (' + esc(S.cart.discountReason) + ')' : ''}. The items leave the stock and the sale is listed under <b>Discounts above limit</b> in Reports.</div>` : ''}
+    ${co.tenders.map((x, i) => `<div class="tender"><span>${esc(payLabel(x.method))}${x.reference ? ' · ' + esc(x.reference) : ''}</span>
+      <span class="row"><b class="num">${fmtCur(x.amount, x.currency)}</b><button class="btn ghost icon sm" data-act="co-del" data-i="${i}">${icon('x', 'sm')}</button></span></div>`).join('')}
+    ${!done ? `<div class="methods">${methods.map((x) => `<button class="btn ${co.method === x[0] ? 'on' : ''}" data-act="co-method" data-m="${x[0]}">${icon(x[3])}${esc(x[1])}</button>`).join('')}</div>
+      ${co.method === 'CREDIT' && !cust ? `<div class="card flat row between" style="background:var(--warn-soft);border-color:transparent"><span>Credit sales need a ${esc(lc(L('customer')))}.</span><button class="btn sm primary" data-act="pick-customer">${icon('user', 'sm')} Choose ${esc(lc(L('customer')))}</button></div>` : `
+      <div class="grid2">
+        <div class="field"><label for="co-amt">Amount received (${m[2]})</label>
+          <input id="co-amt" type="number" inputmode="decimal" step="any" value="${suggest}" data-input="co-amt" class="bigin"></div>
+        ${isRefKind(m) ? `<div class="field"><label for="co-ref">Transaction ID <span class="muted small">(printed on the receipt)</span></label><input id="co-ref" type="text" autocomplete="off"></div>` : '<div></div>'}
+      </div>
+      ${co.method === 'CREDIT' && cust && num(cust.CreditLimitUSD) > 0 ? `<div class="muted small" style="margin:-.3rem 0 .5rem">${esc(cust.Name)} owes ${fmtUSD(cust.BalanceUSD)} · limit ${fmtUSD(cust.CreditLimitUSD)}</div>` : ''}
+      <div class="quick">${m[2] === 'LRD' && co.method === 'LRD_CASH' ? [500, 1000, 2000, 5000].map((v) => `<button class="btn sm" data-act="co-quick" data-v="${v}">+${v}</button>`).join('') : ''}
+        ${m[2] === 'USD' && co.method === 'USD_CASH' ? [1, 5, 10, 20, 50, 100].map((v) => `<button class="btn sm" data-act="co-quick" data-v="${v}">$${v}</button>`).join('') : ''}</div>
+      <div class="co-live" id="co-live">${coLive(suggest)}</div>
+      <button class="btn soft block" style="margin-top:.6rem" data-act="co-add">${icon('plus', 'sm')} Add as part payment</button>`}` : ''}
+    ${over && done ? `<div class="card flat" style="background:var(--warn-soft);border-color:transparent;margin-top:.6rem">${icon('alert', 'sm')} <b>Over the credit limit.</b> ${esc(over.cust.Name)} will owe ${fmtUSD(over.after)} — limit ${fmtUSD(over.limit)}.
+      ${co.approvedBy ? `<div class="ok" style="margin-top:.3rem">${icon('check', 'sm')} Approved by ${esc(userName(co.approvedBy))}</div>` : ' The owner or a manager must approve.'}</div>` : ''}
+    <div class="totals">
+      <div class="line"><span>Paid</span><span class="num">${fmtUSD(paidUSD)}</span></div>
+      ${!done ? `<div class="line"><b>Still to pay</b><b class="num">${fmtUSD(remainUSD)} · ${fmtLRD(remainUSD * rate())}</b></div>` : free ? '' : `
+      <div class="line change"><span>Change</span><span class="num">${co.changeCurrency === 'USD' ? fmtUSD(change) : fmtLRD(change * rate())}</span></div>
+      <div class="row"><span class="muted small">Give change in</span>
+        <button class="btn sm ${co.changeCurrency === 'LRD' ? 'primary' : ''}" data-act="co-change" data-c="LRD">LRD</button>
+        <button class="btn sm ${co.changeCurrency === 'USD' ? 'primary' : ''}" data-act="co-change" data-c="USD">USD</button></div>`}
+    </div>
+    <button class="btn accent block big" style="margin-top:1rem" data-act="co-finish" id="co-finish" ${done || (co.method !== 'CREDIT' || cust) ? '' : 'disabled'}>${icon('check')} ${free ? 'Give away free' : over && done && !co.approvedBy ? 'Ask for approval' : 'Complete sale'}</button>`;
+}
+
+/** Credit in this sale pushes the customer over their limit? → { cust, after, limit } */
+function creditOver() {
+  if (!co) return null;
+  const credit = co.tenders.filter((x) => x.method === 'CREDIT').reduce((a, x) => a + toUSD(x.amount, x.currency), 0);
+  if (!(credit > 0.004) || !S.cart.customerId) return null;
+  const c = customers().find((x) => x.CustomerID === S.cart.customerId);
+  if (!c || !(num(c.CreditLimitUSD) > 0)) return null;
+  const after = num(c.BalanceUSD) + credit;
+  return after > num(c.CreditLimitUSD) + 0.01 ? { cust: c, after, limit: num(c.CreditLimitUSD) } : null;
+}
+const canApproveMe = () => isOwner() || can('CUSTOMER_MANAGE');
+
+/** Complete-sale button: free sales, credit approval, then finishSale. */
+function coFinish() {
+  const amtEl = $('#co-amt');
+  if (amtEl && coPaid().remainUSD > 0.005) {
+    const m = payTypes().find((x) => x[0] === co.method);
+    const amt = num(amtEl.value);
+    const usd = m[2] === 'USD' ? amt : amt / rate();
+    if (!(amt > 0)) { toast('Enter the amount received', 'bad'); return; }
+    if (usd + 0.005 < coPaid().remainUSD) { toast('Not enough — add it as a part payment, then take the rest', 'bad'); return; }
+    co.tenders.push({ method: m[0], currency: m[2], amount: amt, reference: $('#co-ref') ? $('#co-ref').value.trim() : '' });
+    if (m[2] === 'USD' && usd - coPaid().remainUSD > 0.004 && !co._chgSet) co.changeCurrency = 'LRD';
+  }
+  const t = cartTotals();
+  if (t.total <= 0.005 && !confirm('Give these items away free? They leave the stock and the owner sees it in Reports.')) return;
+  const over = creditOver();
+  if (over && !co.approvedBy) {
+    if (canApproveMe()) {
+      if (!confirm(over.cust.Name + ' will owe ' + fmtUSD(over.after) + ' — more than the limit of ' + fmtUSD(over.limit) + '.\n\nApprove this credit sale?')) { refreshModal(); return; }
+      co.approvedBy = S.session.user.UserID;
+    } else { S.ui.apWho = ''; S.ui.apErr = ''; showModal(approvalModal); return; }
+  }
+  finishSale();
+}
+
+/** The owner or a manager types their PIN on this phone (offline: their selling PIN). */
+function approvers() {
+  const me = store().StoreID;
+  return (S.snap.users || []).filter((u) => u.Status === 'ACTIVE' && u.UserID !== S.session.user.UserID &&
+    (String(u.Permissions || '').split(',').some((p) => p === '*' || p === 'CUSTOMER_MANAGE')) &&
+    (u.StoreIDs === 'ALL' || String(u.StoreIDs || '').split(',').indexOf(me) >= 0 || String(u.Permissions) === '*'));
+}
+function approvalModal() {
+  const over = creditOver();
+  const list = approvers();
+  const online = navigator.onLine && S.session.token && !S.session.offline;
+  return `<div class="modal-head"><h2>Approval needed</h2><button class="btn ghost icon" data-act="back-checkout">${icon('x')}</button></div>
+    ${over ? `<p><b>${esc(over.cust.Name)}</b> will owe <b>${fmtUSD(over.after)}</b> — the credit limit is ${fmtUSD(over.limit)}.</p>` : ''}
+    <p class="muted small">The owner or a manager approves by typing their PIN on this phone.${online ? '' : ' No internet: they use their <b>selling PIN</b> (Sync → My PIN).'}</p>
+    ${list.length ? `<form data-form="approve">
+      <div class="field"><label>Who approves?</label><select name="who">${list.map((u) => `<option value="${esc(u.UserID)}" ${S.ui.apWho === u.UserID ? 'selected' : ''}>${esc(u.FullName)}</option>`).join('')}</select></div>
+      <div class="field"><label>Their PIN</label><input name="pin" type="password" inputmode="numeric" autocomplete="off" maxlength="8" required class="bigin"></div>
+      ${S.ui.apErr ? `<div class="warn" style="margin-bottom:.5rem">${esc(S.ui.apErr)}</div>` : ''}
+      <div class="row" style="gap:.5rem"><button class="btn ghost" type="button" data-act="back-checkout">Back</button><button class="btn primary grow" type="submit">${icon('check', 'sm')} Approve</button></div></form>`
+      : '<div class="empty">Nobody on this phone can approve. Ask the owner, or take another payment.</div>'}`;
+}
+async function approveSubmit(f) {
+  const who = f.who.value; const pin = f.pin.value.trim();
+  S.ui.apWho = who; S.ui.apErr = '';
+  const btn = f.querySelector('[type=submit]'); btn.disabled = true;
+  const online = navigator.onLine && S.session.token && !S.session.offline;
+  try {
+    if (online) {
+      await adminCall('approvePin', { approverId: who, pin, what: 'credit above the limit' });
+    } else {
+      const u = (S.snap.users || []).find((x) => x.UserID === who);
+      if (!u || !u.PinHash) throw new Error((u ? u.FullName : 'They') + ' has no selling PIN on this phone. Connect to the internet, or set one in Sync → My PIN.');
+      if ((await hashPin(pin, u.PinSalt)) !== u.PinHash) throw new Error('Wrong PIN');
+    }
+    co.approvedBy = who;
+    toast('Approved by ' + userName(who), 'ok');
+    showModal(checkoutModal);
+    finishSale();
+  } catch (e) {
+    S.ui.apErr = e.message; refreshModal();
+  }
+}
+
+/* ---------- customer repayment: the method decides the currency ---------- */
+function collectModal(c) {
+  const ms = payTypes().filter((m) => m[5] && m[4] !== 'credit');
+  const first = ms[0] || ['LRD_CASH', 'LRD cash', 'LRD'];
+  return `<div class="modal-head"><h2>Payment from ${esc(c.Name)}</h2><button class="btn ghost icon" data-act="close">${icon('x')}</button></div>
+    <div class="due"><div class="usd">${fmtUSD(c.BalanceUSD)}</div><div class="lrd">owed · ${fmtLRD(c.BalanceUSD * rate())}</div></div>
+    <form data-form="collect" data-id="${esc(c.CustomerID)}">
+      <div class="field"><label>Paid with</label><select name="method" data-input="collect-method">${ms.map((m) => `<option value="${m[0]}">${esc(m[1])}</option>`).join('')}</select></div>
+      <div class="grid2"><div class="field"><label>Amount (<span id="col-cur">${first[2]}</span>)</label><input name="amount" type="number" step="any" inputmode="decimal" required class="bigin"></div>
+        <div class="field" id="col-ref" style="${isRefKind(first) ? '' : 'display:none'}"><label>Transaction ID</label><input name="reference" type="text" autocomplete="off"></div></div>
+      <button class="btn primary block" type="submit">Save payment</button></form>`;
+}
+
+/* ---------- adjust stock: Add / Remove buttons (phone keyboards have no minus sign) ---------- */
+const ADJ_REASONS = [['Damaged', 'remove'], ['Lost / stolen', 'remove'], ['Expired', 'remove'], ['Used in the shop', 'remove'], ['Returned to supplier', 'remove'],
+  ['Count correction', 'remove'], ['Found', 'add'], ['Returned by customer', 'add'], ['Opening stock', 'add'], ['Other', 'remove']];
+function adjustModal() {
+  const reason = S.ui.adjReason || 'Damaged';
+  const def = (ADJ_REASONS.find((x) => x[0] === reason) || [0, 'remove'])[1];
+  lines.forEach((l) => { if (!l.dirSet) l.dir = def; });
+  return `<div class="modal-head"><h2>Adjust stock</h2><button class="btn ghost icon" data-act="close">${icon('x')}</button></div>
+    <form data-form="adjust">
+      <div class="field"><label>Reason</label><select name="reason" data-input="adj-reason">${ADJ_REASONS.map((x) => `<option ${x[0] === reason ? 'selected' : ''}>${x[0]}</option>`).join('')}</select></div>
+      <div id="lines">${lines.map((l, i) => `<div class="adj-line">
+        <select class="grow" data-input="line" data-i="${i}" data-f="productId">${productOptions(l.productId)}</select>
+        <div class="adj-row"><div class="seg adj-dir"><button type="button" class="${l.dir === 'remove' ? 'on bad' : ''}" data-act="adj-dir" data-i="${i}" data-d="remove">${icon('minus', 'sm')} Remove</button>
+          <button type="button" class="${l.dir === 'add' ? 'on ok' : ''}" data-act="adj-dir" data-i="${i}" data-d="add">${icon('plus', 'sm')} Add</button></div>
+          <input type="number" inputmode="decimal" step="any" min="0" placeholder="How many" value="${esc(l.qty)}" data-input="line" data-i="${i}" data-f="qty" class="adj-qty">
+          <button class="btn ghost icon sm" type="button" data-act="line-del" data-i="${i}" ${lines.length < 2 ? 'disabled' : ''}>${icon('trash', 'sm')}</button></div>
+        <div class="muted small adj-now">In stock now: ${fmtQty(stockMap()[l.productId] || 0)} ${esc((productById(l.productId) || {}).Unit || '')}</div></div>`).join('')}</div>
+      <button class="btn sm" type="button" data-act="line-add" data-kind="adjust">${icon('plus', 'sm')} Add another product</button>
+      <button class="btn primary block" style="margin-top:1rem" type="submit">Save adjustment</button></form>`;
+}
+
+/* ---------- stock history of a product ---------- */
+const canHistory = () => canAny('STOCK_ADJUST', 'STOCK_INTAKE', 'PRODUCT_MANAGE', 'REPORTS_STORE', 'REPORTS_ALL', 'TRANSFER_DISPATCH', 'TRANSFER_RECEIVE');
+async function loadHistory() {
+  const ids = pdItems().map((x) => x.ProductID);
+  S.ui.hist = { loading: true, ids }; refreshModal();
+  if (!navigator.onLine || !S.session.token || S.session.offline) { S.ui.hist = { offline: true, ids }; refreshModal(); return; }
+  try { const r = await adminCall('stockHistory', { productIds: ids }); S.ui.hist = Object.assign(r, { ids }); }
+  catch (e) { S.ui.hist = { error: e.message, ids }; }
+  refreshModal();
+}
+/** Records on this phone not synced yet that change these products' stock. */
+function localMoves(ids) {
+  const want = new Set(ids); const out = [];
+  S.queue.filter((q) => q.status === 'pending' || q.status === 'failed').forEach((q) => {
+    const r = q.rec;
+    const add = (pid, qty, what) => { if (want.has(pid)) out.push({ at: r.timestamp, productId: pid, what, qty, note: r.reason || r.invoiceNo || '', ref: r.receiptNo || '', user: userName(r.userId) }); };
+    if (r.type === 'sale') r.items.forEach((i) => add(i.productId, -num(i.qty), 'Sold'));
+    if (r.type === 'stockAdjust') r.items.forEach((i) => add(i.productId, num(i.qty), r.reason === 'Shelf count' ? 'Counted' : 'Adjusted'));
+    if (r.type === 'stockIntake') r.items.forEach((i) => add(i.productId, num(i.qty), 'Received'));
+  });
+  return out.reverse();
+}
+function historyModal() {
+  const items = pdItems(); const cur = items[0] || {};
+  const h = S.ui.hist || {};
+  const multi = items.length > 1;
+  const local = localMoves(items.map((x) => x.ProductID));
+  const row = (m, unsynced) => {
+    const p = productById(m.productId) || {};
+    return `<div class="h-row"><span class="h-q ${m.qty < 0 ? 'neg' : 'pos'}">${m.qty > 0 ? '+' : '−'}${fmtQty(Math.abs(m.qty))}</span>
+      <span class="grow"><b>${esc(m.what)}</b>${multi && (m.label || optLabel(p)) ? ' · ' + esc(m.label || optLabel(p)) : ''}${unsynced ? ' <span class="badge warn">not synced</span>' : ''}
+        <div class="muted small">${fmtDate(m.at)}${m.ref ? ' · ' + esc(m.ref) : ''}${m.note && m.note !== m.what ? ' · ' + esc(m.note) : ''}${m.user ? ' · ' + esc(m.user) : ''}</div></span>
+      ${m.after !== undefined ? `<span class="right num"><b>${fmtQty(m.after)}</b><div class="muted small">after</div></span>` : '<span></span>'}</div>`;
+  };
+  return `<div class="modal-head"><h2>Stock history</h2><button class="btn ghost icon" data-act="pd-back">${icon('x')}</button></div>
+    <p style="margin-top:0"><b>${esc(cur.Name || '')}</b> at ${esc(store().Name)} · now <b>${fmtQty(items.reduce((a, x) => a + (stockMap()[x.ProductID] || 0), 0))} ${esc(cur.Unit || '')}</b></p>
+    ${local.length ? `<div class="h-list">${local.map((m) => row(m, true)).join('')}</div>` : ''}
+    ${h.loading ? '<div class="empty">Loading…</div>' : h.offline ? '<div class="ro-banner">Needs internet to show the full history. Above: what this phone has not synced yet.</div>'
+      : h.error ? `<div class="empty">${esc(h.error)}</div>`
+      : h.moves ? (h.moves.length ? `<div class="h-list">${h.moves.map((m) => row(m)).join('')}</div>${h.total > h.moves.length ? `<p class="muted small">Newest ${h.moves.length} of ${h.total} shown.</p>` : ''}` : '<div class="empty">No stock movements yet.</div>') : ''}
+    <button class="btn block" style="margin-top:.8rem" data-act="pd-back">${icon('arrow', 'sm')} Back to the product</button>`;
+}
+
+/* ---------- edit product: the same fields as New product ---------- */
+function productForm(p) {
+  p = p || { PriceCurrency: 'USD', Status: 'ACTIVE' };
+  const cats = productCats();
+  if (p.Category && !cats.some((c) => c.Name === p.Category)) cats.unshift({ Name: p.Category });
+  const grp = p.GroupID ? (S.admin && S.admin.products || []).filter((x) => x.GroupID === p.GroupID) : [];
+  const shopOn = feature('OnlineShop');
+  const ph = S.ui.pePhoto;
+  const img = ph || (S.ui.peNoPhoto ? '' : p.ImageURL);
+  const word = optWord(p);
+  if (!S.ui.peVars) S.ui.peVars = [];
+  const sp = num(p.SalePrice) > 0 ? p.SalePrice : '';
+  return `<div class="modal-head"><h2>Edit ${esc(lc(L('product')))}</h2><button class="btn ghost icon" data-act="close">${icon('x')}</button></div>
+    <form data-form="product" data-id="${esc(p.ProductID || '')}" class="np">
+      <div class="np-photo"><div class="np-pic">${img ? `<img src="${esc(ph ? ph : imgSmall(img))}" alt="" referrerpolicy="no-referrer">` : `<span>${icon('image')}</span>`}</div>
+        <div class="np-pbtns"><b>Photo</b>${grp.length ? ` <span class="muted small">of ${esc(optLabel(p))}</span>` : ''}
+          <div class="row" style="gap:.4rem;margin-top:.4rem;flex-wrap:wrap">
+            <button type="button" class="btn sm" data-act="pe-pick" data-src="gallery">${icon('image', 'sm')} ${img ? 'Change photo' : 'Add photo'}</button>
+            <button type="button" class="btn sm ghost" data-act="pe-pick" data-src="camera">${icon('camera', 'sm')} Take photo</button>
+            ${img ? `<button type="button" class="btn sm ghost" data-act="pe-photo-clear">Remove</button>` : ''}</div></div>
+        <input type="file" id="pe-gallery" accept="image/*" hidden><input type="file" id="pe-camera" accept="image/*" capture="environment" hidden></div>
+      <div class="field"><label>Name${grp.length ? ' <span class="muted small">(all ' + grp.length + ' ' + esc(lc(word)) + 's)</span>' : ''}</label><input name="name" type="text" required value="${esc(p.Name || '')}"></div>
+      <div class="grid2"><div class="field"><label>Category</label>${catSelect(cats, p.Category)}</div>${unitSelect(p.Category || (cats[0] || {}).Name, p.Unit)}</div>
+      <div class="grid3"><div class="field"><label>Currency</label><select name="priceCurrency"><option ${p.PriceCurrency === 'USD' ? 'selected' : ''}>USD</option><option ${p.PriceCurrency === 'LRD' ? 'selected' : ''}>LRD</option></select></div>
+        ${can('VIEW_COST_PROFIT') ? `<div class="field"><label>Cost price</label><input name="costPrice" type="number" step="any" inputmode="decimal" value="${esc(p.CostPrice === undefined ? '' : p.CostPrice)}"></div>` : '<div></div>'}
+        <div class="field"><label>Selling price</label><input name="sellingPrice" type="number" step="any" inputmode="decimal" required value="${esc(p.SellingPrice || '')}"></div></div>
+      ${grp.length ? `<div class="grid2"><div class="field"><label>${esc(word)}</label><input name="colour" type="text" value="${esc(p.Colour || '')}" maxlength="30"></div>
+        <div class="field"><label>Size</label><input name="size" type="text" value="${esc(p.Size || '')}" maxlength="30"></div></div>` : ''}
+      <div class="grid2"><div class="field"><label>Warn me when stock gets down to</label><input name="reorderLevel" type="number" step="any" min="0" value="${esc(p.ReorderLevel || '')}"></div>
+        <div class="field"><label>Status</label><select name="status"><option value="ACTIVE" ${p.Status === 'ACTIVE' ? 'selected' : ''}>Active</option><option value="INACTIVE" ${p.Status === 'INACTIVE' ? 'selected' : ''}>Not sold any more</option></select></div></div>
+      <details class="np-more" ${num(p.PieceYards) > 0 ? 'open' : ''}><summary>Sold as a full piece too</summary>
+        <div class="grid2"><div class="field"><label>Yards in a full piece <span class="muted small">(empty = not sold by the piece)</span></label><input name="pieceYards" type="number" step="any" min="0" value="${esc(p.PieceYards || '')}"></div>
+        <div class="field"><label>Price of a full piece</label><input name="piecePrice" type="number" step="any" min="0" value="${esc(p.PiecePrice || '')}"></div></div></details>
+      ${shopOn ? `<div class="np-online"><label class="check" style="margin:0"><input type="checkbox" name="showOnline" ${p.ShowOnline === false || String(p.ShowOnline).toUpperCase() === 'FALSE' ? '' : 'checked'}> Show in the online shop</label>
+        <div class="field"><label>Description for customers</label><textarea name="description" rows="2">${esc(p.Description || '')}</textarea></div>
+        <div class="grid2"><div class="field"><label>Label</label><select name="onlineTag"><option value="">None</option><option value="NEW" ${p.OnlineTag === 'NEW' ? 'selected' : ''}>New</option><option value="FEATURED" ${p.OnlineTag === 'FEATURED' ? 'selected' : ''}>Featured</option></select></div>
+          <div class="field"><label>Sale price <span class="muted small">(empty = no sale)</span></label><input name="salePrice" type="number" step="any" min="0" inputmode="decimal" value="${esc(sp)}"></div></div>
+        <label class="check"><input type="checkbox" name="personalise" ${bool(p.Personalise) ? 'checked' : ''}> Made to order (customer types name / colours)</label>
+        <div class="field"><label>Ready in (days)</label><input name="leadDays" type="number" min="0" step="1" value="${esc(p.LeadDays || '')}"></div></div>` : ''}
+      <details class="np-more"><summary>Code and barcode</summary>
+        <div class="grid2"><div class="field"><label>Product code (SKU)</label><input name="sku" type="text" value="${esc(p.SKU || '')}"></div><div class="field"><label>Barcode</label><input name="barcode" type="text" value="${esc(p.Barcode || '')}"></div></div></details>
+      <div class="np-vars pe-vars"><b>${grp.length ? esc(word) + 's and sizes' : 'Colours and sizes'}</b>
+        ${grp.length ? `<div class="pe-grp">${grp.map((x) => `<span class="chip ${x.ProductID === p.ProductID ? 'on' : ''}">${colourSwatch(x.Colour)}${esc(optLabel(x) || '—')}</span>`).join('')}</div>`
+          : `<p class="muted small" style="margin:.2rem 0">Comes in more colours or sizes, each with its own stock? Say which one this is, then add the others.</p>
+             <div class="grid2"><div class="field"><label>This one is</label><input name="pe_this" type="text" maxlength="30" placeholder="e.g. Blue"></div>
+               <div class="field"><label>They differ by</label><select name="pe_word">${OPTION_NAMES.map((o) => `<option>${o}</option>`).join('')}</select></div></div>`}
+        ${S.ui.peVars.map((v, i) => `<div class="pe-vrow"><input name="pv_colour_${i}" type="text" maxlength="30" placeholder="${esc(word)}, e.g. Red" value="${esc(v.colour || '')}">
+          <input name="pv_size_${i}" type="text" maxlength="30" placeholder="Size (optional)" value="${esc(v.size || '')}">
+          <input name="pv_price_${i}" type="number" step="any" min="0" inputmode="decimal" placeholder="Price" value="${esc(v.price || '')}">
+          <button type="button" class="btn ghost icon sm" data-act="pe-var-del" data-i="${i}">${icon('trash', 'sm')}</button></div>`).join('')}
+        <button type="button" class="btn sm" data-act="pe-var-add">${icon('plus', 'sm')} Add ${grp.length ? esc(lc(word)) : 'a colour'} / size</button>
+        ${S.ui.peVars.length ? '<div class="muted small">New ones start with no stock: add it in Stock → Add stock. Empty price = the price above.</div>' : ''}</div>
+      <button class="btn primary block" style="margin-top:1rem" type="submit">Save</button></form>`;
+}
+function peReadVars(f) {
+  f = f || $('form[data-form=product]'); if (!f) return;
+  S.ui.peVars = (S.ui.peVars || []).map((v, i) => ({ colour: f.elements['pv_colour_' + i] ? f.elements['pv_colour_' + i].value : v.colour,
+    size: f.elements['pv_size_' + i] ? f.elements['pv_size_' + i].value : v.size, price: f.elements['pv_price_' + i] ? f.elements['pv_price_' + i].value : v.price }));
+}
+/** Redraw the edit form keeping what was typed. */
+function peRefresh() {
+  const f = $('form[data-form=product]'); if (!f) return;
+  peReadVars(f);
+  const vals = {}; Array.from(f.elements).forEach((e) => { if (e.name && e.name.indexOf('pv_') !== 0) vals[e.name] = e.type === 'checkbox' ? e.checked : e.value; });
+  const open = Array.from(f.querySelectorAll('details')).map((d) => d.open);
+  refreshModal();
+  const g = $('form[data-form=product]'); if (!g) return;
+  Object.keys(vals).forEach((k) => { const e = g.elements[k]; if (!e || e.type === 'file') return; if (e.type === 'checkbox') e.checked = vals[k]; else e.value = vals[k]; });
+  g.querySelectorAll('details').forEach((d, i) => { if (open[i]) d.open = true; });
+  if (g.elements.unit && g.elements.unit.value === '__other') g.elements.unit_other.style.display = '';
+}
+async function peSave(f) {
+  const id = f.dataset.id;
+  const p = (S.admin && S.admin.products || []).find((x) => x.ProductID === id) || {};
+  const v = (n) => (f.elements[n] ? f.elements[n].value.trim() : '');
+  const ck = (n) => !!(f.elements[n] && f.elements[n].checked);
+  const unit = readUnit(f);
+  if (!unit) { toast('Choose or type the unit it is sold by', 'bad'); return; }
+  const body = { productId: id, name: v('name'), category: v('category'), unit, priceCurrency: v('priceCurrency'), sellingPrice: num(v('sellingPrice')),
+    sku: v('sku'), barcode: v('barcode'), reorderLevel: num(v('reorderLevel')), status: v('status'),
+    pieceYards: v('pieceYards') === '' ? '' : num(v('pieceYards')), piecePrice: v('piecePrice') === '' ? '' : num(v('piecePrice')), applyToGroup: !!p.GroupID };
+  if (!(body.sellingPrice > 0)) { toast('Enter the selling price', 'bad'); return; }
+  if (f.elements.costPrice && v('costPrice') !== '') body.costPrice = num(v('costPrice'));
+  if (f.elements.colour) { body.colour = v('colour'); body.size = v('size'); }
+  if (feature('OnlineShop') && f.elements.description) {
+    body.showOnline = ck('showOnline'); body.description = v('description'); body.onlineTag = v('onlineTag');
+    body.salePrice = v('salePrice') === '' ? '' : num(v('salePrice'));
+    body.personalise = ck('personalise'); body.leadDays = v('leadDays') === '' ? '' : num(v('leadDays'));
+  }
+  peReadVars(f);
+  const vars = (S.ui.peVars || []).filter((x) => String(x.colour || '').trim() || String(x.size || '').trim());
+  if (vars.length && !p.GroupID && !v('pe_this')) { toast('Say which colour or size this one is (This one is …)', 'bad'); return; }
+  const btn = f.querySelector('[type=submit]'); btn.disabled = true; btn.textContent = 'Saving…';
+  try {
+    if (S.ui.pePhoto) {
+      btn.textContent = 'Uploading photo…';
+      body.imageUrl = (await adminCall('uploadImage', { productId: id, dataUrl: S.ui.pePhoto, name: body.name + (p.Colour ? ' ' + p.Colour : '') })).url;
+    } else if (S.ui.peNoPhoto) body.imageUrl = '';
+    btn.textContent = 'Saving…';
+    await adminCall('upsertProduct', body);
+    if (vars.length) {
+      await adminCall('addVariants', { productId: id, colour: v('pe_this'), optionName: v('pe_word') || undefined,
+        variants: vars.map((x) => ({ colour: String(x.colour || '').trim(), size: String(x.size || '').trim(), sellingPrice: num(x.price) || undefined })) });
+    }
+    S.admin = await adminCall('adminData', {});
+    S.ui.pePhoto = null; S.ui.peNoPhoto = false; S.ui.peVars = null; S.shopAdmin = null;
+    closeModal(); toast('Saved' + (vars.length ? ' with ' + vars.length + ' more ' + lc(optWord(p)) + (vars.length === 1 ? '' : 's') : ''), 'ok'); render(); sync(false);
+  } catch (e) { toast(e.message, 'bad'); btn.disabled = false; btn.textContent = 'Save'; }
+}
+function openProductEdit(p) { S.ui.pePhoto = null; S.ui.peNoPhoto = false; S.ui.peVars = []; showModal(() => productForm(p), true); }
+
+/* ---------- Admin → Categories: Products tab ---------- */
+function adminCategories() {
+  if (!S.cats && !S.ui.catLoading && S.session.token) setTimeout(loadCats, 0);
+  if (!S.cats) return `<div class="card empty">${S.ui.catLoading || S.session.token ? 'Loading…' : 'Needs internet — log in again while connected.'}</div>`;
+  const money = can('CATEGORY_MANAGE') && feature('Money');
+  const prodOk = canAny('PRODUCT_MANAGE', 'CATEGORY_MANAGE');
+  let t = S.ui.catType || (prodOk ? 'PRODUCT' : 'EXPENSE');
+  if (t !== 'PRODUCT' && !money) t = 'PRODUCT';
+  if (t === 'PRODUCT' && !prodOk) t = 'EXPENSE';
+  S.ui.catType = t;
+  const list = S.cats.filter((c) => c.type === t).sort((a, b) => (a.active === b.active ? a.name.localeCompare(b.name) : a.active ? -1 : 1));
+  const locked = ['Contract Income', 'Delivery Fees'];
+  const its = itemTypes();
+  const nm = (x) => S.cats.filter((c) => c.type === x && c.active).length;
+  const tabs = `<div class="seg" style="margin-bottom:.8rem">${prodOk ? `<button class="${t === 'PRODUCT' ? 'on' : ''}" data-act="cat-type" data-t="PRODUCT">${esc(L('products'))} (${nm('PRODUCT')})</button>` : ''}
+      ${money ? `<button class="${t === 'EXPENSE' ? 'on' : ''}" data-act="cat-type" data-t="EXPENSE">Expenses (${nm('EXPENSE')})</button>
+      <button class="${t === 'INCOME' ? 'on' : ''}" data-act="cat-type" data-t="INCOME">Income (${nm('INCOME')})</button>` : ''}</div>`;
+  if (t === 'PRODUCT') {
+    return `${tabs}<div class="card"><h3>Add a ${esc(lc(L('product')))} category</h3>
+      <form data-form="cat-add" class="row" style="gap:.5rem;flex-wrap:wrap;align-items:flex-end">
+        <div class="field grow" style="margin:0;min-width:180px"><label>Name</label><input name="name" type="text" maxlength="40" required placeholder="e.g. Shoes"></div>
+        <div class="field" style="margin:0"><label>Item type <span class="muted small">(sets the units)</span></label><select name="itemType">${its.map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select></div>
+        <button class="btn primary" type="submit">${icon('plus', 'sm')} Add</button></form>
+      <p class="muted small" style="margin:.5rem 0 0">One shop can have different item types side by side — e.g. a general store with a Medicine category and a Fabric category.</p></div>
+    <div class="card" style="margin-top:1rem"><h3>${esc(L('product'))} categories</h3>
+      <p class="muted small" style="margin-top:-.3rem">Renaming also renames the category on its ${esc(lc(L('products')))}. Hidden categories are not offered for new ${esc(lc(L('products')))}.</p>
+      ${list.map((c) => `<div class="list-item cat-item ${c.active ? '' : 'off'}"><span class="grow"><b>${esc(c.name)}</b>${c.active ? '' : ' <span class="badge">hidden</span>'}
+          <div class="muted small">${num(c.products)} ${esc(lc(num(c.products) === 1 ? L('product') : L('products')))} · units: ${esc(((its.find((x) => x.id === c.itemType) || its[0]).units || []).slice(0, 5).join(', '))}…</div></span>
+        <span class="cat-acts"><select data-input="cat-item" data-n="${esc(c.name)}" title="Item type">${its.map((x) => `<option value="${x.id}" ${x.id === c.itemType ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
+        <button class="btn sm ghost" data-act="cat-rename" data-n="${esc(c.name)}">Rename</button>
+        <button class="btn sm ${c.active ? 'ghost' : 'primary'}" data-act="cat-hide" data-n="${esc(c.name)}">${c.active ? 'Hide' : 'Show'}</button></span></div>`).join('') || '<div class="empty">No categories yet.</div>'}</div>`;
+  }
+  return `${tabs}<div class="card"><h3>Add a${t === 'EXPENSE' ? 'n expense' : 'n income'} category</h3>
+      <form data-form="cat-add" class="row" style="gap:.5rem;flex-wrap:wrap;align-items:flex-end">
+        <div class="field grow" style="margin:0;min-width:200px"><label>Name</label><input name="name" type="text" maxlength="40" required placeholder="${t === 'EXPENSE' ? 'e.g. Tape measures' : 'e.g. Embroidery orders'}"></div>
+        <label class="check" style="margin:0 0 .6rem"><input type="checkbox" name="nip"> Not counted in profit (loans, owner money)</label>
+        <button class="btn primary" type="submit">${icon('plus', 'sm')} Add</button></form></div>
+    <div class="card" style="margin-top:1rem"><h3>${t === 'EXPENSE' ? 'Expense' : 'Income'} categories</h3>
+      <p class="muted small" style="margin-top:-.3rem">Hidden categories are not offered when recording, but past entries keep them. Renaming also renames past entries.</p>
+      ${list.map((c) => `<div class="list-item cat-item ${c.active ? '' : 'off'}"><span class="grow"><b>${esc(c.name)}</b>
+          ${c.notInProfit ? ' <span class="badge warn">not in profit</span>' : ''}${c.active ? '' : ' <span class="badge">hidden</span>'}</span>
+        <span class="cat-acts">${locked.indexOf(c.name) < 0 ? `<button class="btn sm ghost" data-act="cat-rename" data-n="${esc(c.name)}">Rename</button>` : ''}
+        <button class="btn sm ghost" data-act="cat-nip" data-n="${esc(c.name)}">${c.notInProfit ? 'Count in profit' : 'Leave out of profit'}</button>
+        <button class="btn sm ${c.active ? 'ghost' : 'primary'}" data-act="cat-hide" data-n="${esc(c.name)}">${c.active ? 'Hide' : 'Show'}</button></span></div>`).join('')}</div>`;
+}
+async function saveCat(body, msg) {
+  try {
+    const r = await adminCall('categorySave', Object.assign({ type: S.ui.catType || 'PRODUCT' }, body));
+    S.cats = r.categories;
+    // this phone gets the new list now; the others at their next sync
+    S.snap.categories = r.categories.filter((c) => c.active).map((c) => ({ Type: c.type, Name: c.name, Active: true, NotInProfit: c.notInProfit, ItemType: c.itemType || '' }));
+    persist.snap(); S.money = undefined;
+    toast(msg, 'ok'); render(); return true;
+  } catch (e) { toast(e.message, 'bad'); return false; }
+}
+
+/* ---------- business type pickers ---------- */
+function typeSelect(value, name) {
+  return `<select name="${name || 'businessType'}" data-input="biz-type"><option value="">— choose —</option>${bizTypes().map((t) => `<option value="${t.id}" ${t.id === value ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>`;
+}
+function alsoSellsBox(main, also) {
+  const a = String(also || '').split(',').filter(Boolean);
+  return `<details class="np-more" ${a.length ? 'open' : ''}><summary>Also sells other kinds of things? <span class="muted small">(adds their categories and units)</span></summary>
+    <div class="also-grid">${bizTypes().filter((t) => t.id !== 'OTHER').map((t) => `<label class="check"><input type="checkbox" name="also" value="${t.id}" ${a.indexOf(t.id) >= 0 ? 'checked' : ''} ${t.id === main ? 'disabled' : ''}> ${esc(t.name)}</label>`).join('')}</div></details>`;
+}
+function typeHint(id) {
+  const t = bizType(id); if (!t) return '';
+  const fx = { MultiStore: 'several stores', Staff: 'staff accounts', Shifts: 'till shifts', Credit: 'selling on credit', Suppliers: 'suppliers', Money: 'expenses', OnlineShop: 'online shop', Contracts: 'quotes & invoices' };
+  return `<div class="muted small type-hint">${t.categories.length ? 'Starts with: ' + esc(t.categories.map((c) => c.name).join(', ')) + '.' : 'Starts empty — add your own categories.'}
+    ${t.labels[1] !== 'Products' || t.labels[3] !== 'Customers' ? ' The app says “' + esc(t.labels[1]) + '” and “' + esc(t.labels[3]) + '”.' : ''}
+    ${t.suggest.length ? ' Suggested: ' + esc(t.suggest.map((k) => fx[k]).filter(Boolean).join(', ')) + '.' : ''}</div>`;
+}
+const readAlso = (f) => Array.from(f.querySelectorAll('input[name=also]:checked')).map((x) => x.value);
+
+/* ---------- Admin → Stores: edit details and business type ---------- */
+function adminStores() {
+  const stores = S.snap.stores || [];
+  return `<div class="row between" style="margin-bottom:.6rem"><span class="muted">${stores.length} location(s)</span>
+      ${can('STORE_MANAGE') && feature('MultiStore') ? `<button class="btn primary" data-act="store-new">${icon('plus', 'sm')} New store</button>` : ''}</div>
+    <div class="card table-wrap"><table><thead><tr><th>Code</th><th>Name</th><th>Type</th><th>Rate</th><th>Status</th><th></th></tr></thead><tbody>
+    ${stores.map((s) => { const bt = bizType(s.BusinessType); return `<tr><td><span class="store-dot" style="background:${esc(s.Color || setting('ThemeColor') || '#0F766E')}"></span><b>${esc(s.Code)}</b></td>
+      <td>${esc(s.Name)}<div class="muted small">${esc(s.Address || '')}${s.Phone ? ' · ' + esc(s.Phone) : ''}</div></td>
+      <td>${esc(s.Type === 'SHOP' ? 'Shop' : s.Type === 'WAREHOUSE' ? 'Warehouse' : s.Type)}${s.Type === 'SHOP' ? `<div class="muted small">${bt ? esc(bt.name) : '<span class="warn-t">business type not chosen</span>'}${s.AlsoSells ? ' + ' + String(s.AlsoSells).split(',').filter(Boolean).length + ' more' : ''}</div>` : ''}</td>
+      <td class="num">${s.Rate ? esc(s.Rate) : '<span class="muted">global</span>'}</td><td><span class="badge ${s.Status === 'ACTIVE' ? 'ok' : 'bad'}">${esc(s.Status)}</span></td>
+      <td class="right">${can('STORE_MANAGE') ? `<button class="btn sm" data-act="store-edit" data-id="${esc(s.StoreID)}">${icon('edit', 'sm')} Edit</button>
+        <button class="btn sm ghost" data-act="store-color" data-id="${esc(s.StoreID)}">${icon('palette', 'sm')} Colour</button>` : ''}
+        ${can('STORE_MANAGE') && s.Status === 'ACTIVE' && feature('MultiStore') ? `<button class="btn sm danger" data-act="store-close" data-id="${esc(s.StoreID)}">Close</button>` : ''}
+        ${can('STORE_MANAGE') && s.Status !== 'ACTIVE' ? `<button class="btn sm" data-act="store-reopen" data-id="${esc(s.StoreID)}">Reopen</button>` : ''}</td></tr>`; }).join('')}
+    </tbody></table></div>`;
+}
+function storeForm() {
+  const wh = bool(setting('WarehouseEnabled'));
+  const bt = S.ui.sfType || '';
+  return `<div class="modal-head"><h2>New store</h2><button class="btn ghost icon" data-act="close">${icon('x')}</button></div>
+    <form data-form="store">
+      <div class="field"><label>Store name</label><input name="name" type="text" required placeholder="e.g. Duala Market Shop"></div>
+      <div class="grid2"><div class="field"><label>Type</label><select name="type"><option value="SHOP">Shop (sells)</option>${wh ? '<option value="WAREHOUSE">Warehouse (holds & dispatches)</option>' : ''}</select></div>
+        <div class="field"><label>Phone</label><input name="phone" type="tel"></div></div>
+      <div class="field"><label>What kind of business is this shop?</label>${typeSelect(bt)}<div id="type-hint">${typeHint(bt)}</div></div>
+      ${alsoSellsBox(bt, '')}
+      <div class="field"><label>Address / location</label><input name="address" type="text"></div>
+      ${setting('RateMode') === 'PER_STORE' ? '<div class="field"><label>Starting exchange rate (optional)</label><input name="rate" type="number" step="any"></div>' : ''}
+      <div class="field"><label>Store colour</label>${colorPicker('color', '')}</div>
+      <p class="muted small">Next: add staff in Users, then create a device setup code for this store.</p>
+      <button class="btn primary block" type="submit">Create store</button></form>`;
+}
+function storeEditModal(s) {
+  return `<div class="modal-head"><h2>${esc(s.Code)} — shop details</h2><button class="btn ghost icon" data-act="close">${icon('x')}</button></div>
+    <form data-form="store-edit" data-id="${esc(s.StoreID)}">
+      <div class="field"><label>Name</label><input name="name" type="text" required value="${esc(s.Name)}"></div>
+      <div class="grid2"><div class="field"><label>Phone</label><input name="phone" type="tel" value="${esc(s.Phone || '')}"></div>
+        <div class="field"><label>Address / location</label><input name="address" type="text" value="${esc(s.Address || '')}"></div></div>
+      <div class="field"><label>Receipt header <span class="muted small">(top of the receipt)</span></label><input name="receiptHeader" type="text" value="${esc(s.ReceiptHeader || '')}"></div>
+      <div class="field"><label>Receipt footer <span class="muted small">(last line)</span></label><input name="receiptFooter" type="text" value="${esc(s.ReceiptFooter || '')}"></div>
+      ${s.Type === 'SHOP' ? `<div class="field"><label>What kind of business is this shop?</label>${typeSelect(s.BusinessType)}<div id="type-hint">${typeHint(s.BusinessType)}</div></div>
+        ${alsoSellsBox(s.BusinessType, s.AlsoSells)}
+        <p class="muted small">Changing the type only <b>adds</b> its categories and units. Nothing you have is removed or renamed.</p>` : ''}
+      <button class="btn primary block" type="submit">Save</button></form>`;
+}
+
+/* ---------- first-run: a blank business sets up its first shop ---------- */
+function firstRunNeeded() {
+  return store().StoreID === 'HQ' && isOwner() && S.session.token && !S.session.offline && !S.ui.frSkip && !S.snap.demo &&
+    !(S.snap.stores || []).some((s) => s.Type === 'SHOP' && s.Status === 'ACTIVE');
+}
+function firstRunCard() {
+  const bt = S.ui.frType || '';
+  return `<div class="card first-run"><h2 style="margin-top:0">${icon('store')} Set up your shop</h2>
+    <p>This phone is connected to <b>Head office (HQ)</b> — the owner's back office. HQ has <b>no stock and cannot sell</b>; it is for reports, settings and staff.
+      Your shop is where the selling happens. Tell us about it and this phone moves to the shop, ready to sell.</p>
+    <form data-form="first-shop">
+      <div class="field"><label>Shop name</label><input name="name" type="text" required maxlength="60" placeholder="e.g. Kollie Pharmacy"></div>
+      <div class="field"><label>What kind of business is it?</label>${typeSelect(bt)}<div id="type-hint">${typeHint(bt)}</div></div>
+      ${alsoSellsBox(bt, '')}
+      <div class="grid2"><div class="field"><label>Phone <span class="muted small">(optional)</span></label><input name="phone" type="tel"></div>
+        <div class="field"><label>Address <span class="muted small">(optional)</span></label><input name="address" type="text"></div></div>
+      <p class="muted small">You can change all of this later in Admin → Stores. Several shops? Add them there after this one.</p>
+      <div class="row" style="gap:.5rem;flex-wrap:wrap"><button class="btn ghost" type="button" data-act="fr-skip">Later</button>
+        <button class="btn primary grow" type="submit">${icon('check', 'sm')} Create my shop</button></div></form></div>`;
+}
+
+/* ---------- Owner settings → Payment types ---------- */
+function payTypesCard() {
+  if (!S.ui.ptEdit) {
+    const list = (S.snap.paymentTypes || []).length ? S.snap.paymentTypes : PAY_DEFAULTS.map((d) => ({ code: d[0], name: d[1], currency: d[2], kind: d[3], active: d[4], builtin: true }));
+    S.ui.ptEdit = list.map((t) => Object.assign({}, t, { builtin: t.builtin !== false }));
+  }
+  const L2 = S.ui.ptEdit;
+  const b = L2.filter((t) => t.builtin && t.code !== 'CREDIT');
+  const c = L2.filter((t) => !t.builtin);
+  return `<div class="card pt-card"><h3>Payment types</h3>
+    <p class="muted small" style="margin-top:-.3rem">What the till offers. Mobile money and bank in US dollars or Liberian dollars, each switched on or off. "On credit" is controlled by Features → Credit.</p>
+    <div class="pt-grid">${b.map((t) => `<label class="check pt-item"><input type="checkbox" data-act="pt-on" data-code="${t.code}" ${t.active ? 'checked' : ''}> ${icon(KIND_ICON[t.kind])} ${esc(t.name)}</label>`).join('')}</div>
+    <h4 style="margin:.8rem 0 .3rem">Your own</h4>
+    ${c.map((t, i) => `<div class="pt-row"><input type="text" maxlength="30" value="${esc(t.name)}" data-input="pt-name" data-i="${i}" placeholder="e.g. Ecobank POS">
+      <select data-input="pt-cur" data-i="${i}"><option ${t.currency === 'USD' ? 'selected' : ''}>USD</option><option ${t.currency === 'LRD' ? 'selected' : ''}>LRD</option></select>
+      <select data-input="pt-kind" data-i="${i}">${POT_NAMES.map((k) => `<option value="${k[0]}" ${t.kind === k[0] ? 'selected' : ''}>counts as ${k[1].toLowerCase()}</option>`).join('')}</select>
+      <label class="check" style="margin:0"><input type="checkbox" data-act="pt-cust-on" data-i="${i}" ${t.active ? 'checked' : ''}> on</label>
+      <button class="btn ghost icon sm" data-act="pt-del" data-i="${i}" title="Remove">${icon('trash', 'sm')}</button></div>`).join('') || '<p class="muted small">None yet — e.g. Ecobank POS, cheque, LBDI transfer.</p>'}
+    <div class="row" style="gap:.5rem;margin-top:.6rem;flex-wrap:wrap"><button class="btn sm" data-act="pt-add">${icon('plus', 'sm')} Add your own</button>
+      <button class="btn primary sm" data-act="pt-save">${icon('check', 'sm')} Save payment types</button></div></div>`;
+}
+
+/* ---------- Money → cash book (brought forward) ---------- */
+async function loadCashBook(month) {
+  S.ui.cb = { loading: true, month }; render();
+  try { S.ui.cb = Object.assign(await adminCall('cashBook', { month }), { month }); }
+  catch (e) { S.ui.cb = { error: e.message, month }; }
+  render();
+}
+function monthOf(period) {
+  const d = new Date();
+  if (period === 'lastmonth') d.setMonth(d.getMonth() - 1, 1);
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+}
+function cashBookCard(period) {
+  if (!bool(setting('BroughtForward')) || store().Type !== 'SHOP') return '';
+  if (period !== 'month' && period !== 'lastmonth') return `<div class="m-note">${icon('wallet', 'sm')} Brought forward is on: choose <b>This month</b> or <b>Last month</b> to see the cash book.</div>`;
+  const month = monthOf(period);
+  if (!navigator.onLine || !S.session.token || S.session.offline) return `<div class="card cb-card"><h3>Cash book</h3><div class="muted">Needs internet.</div></div>`;
+  const cb = S.ui.cb;
+  if (!cb || cb.month !== month) { setTimeout(() => loadCashBook(month), 0); return `<div class="card cb-card"><h3>Cash book</h3><div class="muted">Loading…</div></div>`; }
+  if (cb.loading) return `<div class="card cb-card"><h3>Cash book</h3><div class="muted">Loading…</div></div>`;
+  if (cb.error) return `<div class="card cb-card"><h3>Cash book</h3><div class="muted">${esc(cb.error)}</div></div>`;
+  const mName = new Date(month + '-15').toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+  if (!cb.started) {
+    return `<div class="card cb-card"><h3>Cash book · ${esc(mName)}</h3>
+      <p class="muted small">Start with what you have today in cash, on the MoMo phones and in the bank. After that each month opens with what the last month closed with.</p>
+      ${isOwner() ? `<button class="btn primary sm" data-act="cb-open">${icon('wallet', 'sm')} Set the opening balance</button>` : '<div class="muted small">The owner sets the opening balance once.</div>'}</div>`;
+  }
+  if (cb.before) return `<div class="card cb-card"><h3>Cash book · ${esc(mName)}</h3><div class="muted small">The cash book starts in ${esc(cb.started)}.</div></div>`;
+  const two = (o, k) => `${fmtUSD(o[k].USD)} <span class="muted">· ${fmtLRD(o[k].LRD)}</span>`;
+  const first = cb.month === cb.started;
+  return `<div class="card cb-card"><h3 style="margin:0 0 .5rem">Cash book · ${esc(mName)}</h3>
+    <div class="cb-pots">${POT_NAMES.map((k) => `<div class="cb-pot"><div class="cb-t">${icon(KIND_ICON[k[0]], 'sm')} ${k[1]}</div>
+      <div class="cb-l bf"><span>${first ? 'Opening balance' : 'Brought forward'}</span><span class="num">${two(cb.opening, k[0])}</span></div>
+      <div class="cb-l"><span>+ Money in</span><span class="num">${two(cb.in, k[0])}</span></div>
+      <div class="cb-l"><span>− Money out</span><span class="num">${two(cb.out, k[0])}</span></div>
+      <div class="cb-l close"><span>= Closing</span><span class="num">${two(cb.closing, k[0])}</span></div></div>`).join('')}</div>
+    <p class="muted small" style="margin:.5rem 0 0">${first ? '' : 'Brought forward = what last month closed with. '}Money in: sales paid (after change), credit repaid, other income. Money out: expenses, supplier payments. Each box should match your drawer, MoMo phones and bank.</p>
+    ${isOwner() ? `<button class="btn ghost sm" style="margin-top:.4rem" data-act="cb-open">Change the opening balance</button>` : ''}</div>`;
+}
+function openingModal() {
+  const cb = S.ui.cb || {};
+  const o = cb.openingSet || {};
+  const v = (k, c) => (o[k] && o[k][c] ? o[k][c] : '');
+  return `<div class="modal-head"><h2>Opening balance</h2><button class="btn ghost icon" data-act="close">${icon('x')}</button></div>
+    <p class="muted small">Count what ${esc(store().Name)} has right now. You do this once; afterwards every month starts with the last month's closing.</p>
+    <form data-form="cb-open"><div class="field"><label>Starting month</label><input name="month" type="month" required value="${esc(cb.started || monthOf('month'))}"></div>
+      <table class="cb-in"><thead><tr><th></th><th>USD</th><th>LRD</th></tr></thead><tbody>
+      ${POT_NAMES.map((k) => `<tr><td>${k[1]}</td><td><input name="${k[0]}_USD" type="number" step="any" min="0" inputmode="decimal" value="${esc(v(k[0], 'USD'))}"></td><td><input name="${k[0]}_LRD" type="number" step="any" min="0" inputmode="decimal" value="${esc(v(k[0], 'LRD'))}"></td></tr>`).join('')}
+      </tbody></table>
+      <button class="btn primary block" type="submit" style="margin-top:.8rem">Save opening balance</button></form>`;
+}
+
+/* ---------- Reports → Discounts above limit ---------- */
+function discountsCard(r) {
+  const list = r.discountsOverLimit || [];
+  if (!list.length) return '';
+  const tot = list.reduce((a, x) => a + num(x.amountUSD), 0);
+  return `<div class="card" style="margin-top:1rem"><h3>Discounts above limit <span class="muted small">(${list.length} · ${fmtUSD(tot)} · limit ${num(r.discountLimitPct)}%)</span></h3>
+    ${list.slice(0, 40).map((d) => `<div class="list-item"><span class="grow"><b>${esc(d.receiptNo)}</b> · ${esc(d.user)}${r.storeIds && r.storeIds.length > 1 ? ' · ' + esc(storeName(d.storeId)) : ''}
+      <div class="muted small">${fmtDate(d.timestamp)} · ${d.reason ? '“' + esc(d.reason) + '”' : '<span class="warn-t">no reason</span>'}</div></span>
+      <span class="right num"><b>−${fmtUSD(d.amountUSD)}</b><div class="muted small">${fmtQty(d.pct)}%${d.totalUSD <= 0.005 ? ' · free' : ''}</div></span></div>`).join('')}</div>`;
+}
+
+/* ---------- orders: items in every WhatsApp message ---------- */
+function orderItemsText(o) {
+  const items = (o.Items || []).map((l) => '• ' + fmtQty(l.qty) + ' × ' + l.name + ' — ' + fmtCur(l.total, l.currency) +
+    (l.custom ? ' (' + [l.custom.name ? 'name: ' + l.custom.name : '', l.custom.colours ? 'colours: ' + l.custom.colours : ''].filter(Boolean).join(', ') + ')' : ''));
+  if (o.Method === 'DELIVERY' && num(o.Fee)) items.push('• Delivery' + (o.Place ? ' – ' + o.Place : '') + ' — ' + fmtCur(o.Fee, o.FeeCurrency));
+  return '\n\n' + items.join('\n') + '\nTotal: ' + fmtUSD(o.TotalUSD) + ' / ' + fmtLRD(o.TotalLRD) + '\n\n';
+}
+
+/* ---------- actions and forms ---------- */
+Object.assign(ACT, {
+  discount: () => discountAsk(),
+  'co-finish': () => coFinish(),
+  adjust: () => { S.ui.adjReason = 'Damaged'; lines = [{ productId: (S.snap.products[0] || {}).ProductID, qty: '' }]; showModal(adjustModal); },
+  'adj-dir': (el) => { const l = lines[+el.dataset.i]; l.dir = el.dataset.d; l.dirSet = true; refreshModal(); },
+  'pd-adjust': () => { const pid = S.ui.pdSel; closeModal(); S.ui.adjReason = 'Damaged'; lines = [{ productId: pid, qty: '' }]; showModal(adjustModal); },
+  'pd-history': () => { S.ui.hist = null; showModal(historyModal, true); loadHistory(); },
+  'pd-back': () => { S.ui.hist = null; showModal(productCard, true); },
+  'pd-edit': () => { const pid = S.ui.pdSel; const p = (S.admin.products || []).find((x) => x.ProductID === pid); if (p) openProductEdit(p); },
+  'product-edit': (el) => openProductEdit((S.admin.products || []).find((p) => p.ProductID === el.dataset.id)),
+  'pe-pick': (el) => { const f = $(el.dataset.src === 'camera' ? '#pe-camera' : '#pe-gallery'); f.value = ''; f.click(); },
+  'pe-photo-clear': () => { S.ui.pePhoto = null; S.ui.peNoPhoto = true; peRefresh(); },
+  'pe-var-add': () => { peReadVars(); S.ui.peVars.push({}); peRefresh(); },
+  'pe-var-del': (el) => { peReadVars(); S.ui.peVars.splice(+el.dataset.i, 1); peRefresh(); },
+  'store-edit': (el) => showModal(() => storeEditModal((S.snap.stores || []).find((x) => x.StoreID === el.dataset.id))),
+  'store-new': () => { S.ui.sfType = ''; showModal(storeForm); },
+  'fr-skip': () => { S.ui.frSkip = true; render(); },
+  'pt-on': (el) => { const t = S.ui.ptEdit.find((x) => x.code === el.dataset.code); if (t) t.active = el.checked; },
+  'pt-cust-on': (el) => { const c = S.ui.ptEdit.filter((x) => !x.builtin)[+el.dataset.i]; if (c) c.active = el.checked; },
+  'pt-add': () => { if (S.ui.ptEdit.filter((x) => !x.builtin).length >= 12) { toast('At most 12 of your own', 'bad'); return; } S.ui.ptEdit.push({ code: '', name: '', currency: 'USD', kind: 'bank', active: true, builtin: false }); render(); },
+  'pt-del': (el) => { const c = S.ui.ptEdit.filter((x) => !x.builtin)[+el.dataset.i]; S.ui.ptEdit = S.ui.ptEdit.filter((x) => x !== c); render(); },
+  'pt-save': async (el) => {
+    const on = {}; S.ui.ptEdit.filter((x) => x.builtin).forEach((x) => { on[x.code] = !!x.active; });
+    const custom = S.ui.ptEdit.filter((x) => !x.builtin && String(x.name || '').trim()).map((x) => ({ code: x.code, name: x.name, currency: x.currency, kind: x.kind, active: x.active }));
+    el.disabled = true;
+    try {
+      const r = await adminCall('savePaymentTypes', { on, custom });
+      S.snap.paymentTypes = r.paymentTypes; persist.snap(); S.ui.ptEdit = null;
+      toast('Payment types saved — other phones get them at their next sync', 'ok'); render();
+    } catch (e) { toast(e.message, 'bad'); el.disabled = false; }
+  },
+  'cb-open': () => showModal(openingModal),
+  'cat-type': (el) => { S.ui.catType = el.dataset.t; render(); }
+});
+Object.assign(FORMS, {
+  approve: (f) => approveSubmit(f),
+  collect: (f) => {
+    const amt = num(f.amount.value);
+    if (!(amt > 0)) { toast('Enter an amount', 'bad'); return; }
+    const m = payTypes().find((x) => x[0] === f.method.value) || ['LRD_CASH', '', 'LRD'];
+    enqueue('customerPayment', { customerId: f.dataset.id, method: m[0], currency: m[2], amount: amt, reference: f.reference ? f.reference.value.trim() || undefined : undefined });
+    closeModal(); toast('Payment recorded: ' + fmtCur(amt, m[2]), 'ok'); render();
+  },
+  adjust: (f) => {
+    const bad = lines.find((l) => l.productId && String(l.qty).trim() !== '' && !(num(l.qty) > 0));
+    if (bad) { toast('Type how many (a number above 0) — then choose Add or Remove', 'bad'); return; }
+    const items = lines.filter((l) => l.productId && num(l.qty) > 0).map((l) => ({ productId: l.productId, qty: (l.dir === 'add' ? 1 : -1) * num(l.qty) }));
+    if (!items.length) { toast('Type how many', 'bad'); return; }
+    enqueue('stockAdjust', { reason: f.reason.value, items });
+    closeModal(); toast('Adjustment saved', 'ok'); render();
+  },
+  product: (f) => peSave(f),
+  store: async (f) => {
+    try {
+      const body = { name: f.name.value.trim(), type: f.type.value, address: f.address.value.trim(), phone: f.phone.value.trim() };
+      const col = f.querySelector('input[name=color]'); if (col && col.value) body.color = col.value;
+      if (f.rate && f.rate.value) body.rate = num(f.rate.value);
+      if (body.type === 'SHOP') { body.businessType = f.businessType.value; body.alsoSells = readAlso(f); if (!body.businessType) { toast('Choose what kind of business the shop is', 'bad'); return; } }
+      const r = await adminCall('createStore', body);
+      closeModal(); toast('Created ' + r.store.Code + ' ' + r.store.Name + (r.categoriesAdded ? ' · ' + r.categoriesAdded + ' categories added' : ''), 'ok');
+      await sync(false);
+    } catch (e) { toast(e.message, 'bad'); }
+  },
+  'store-edit': async (f) => {
+    const body = { storeId: f.dataset.id, name: f.name.value.trim(), phone: f.phone.value.trim(), address: f.address.value.trim(),
+      receiptHeader: f.receiptHeader.value.trim(), receiptFooter: f.receiptFooter.value.trim() };
+    if (f.businessType) { body.businessType = f.businessType.value; body.alsoSells = readAlso(f); }
+    const b = f.querySelector('[type=submit]'); b.disabled = true;
+    try {
+      const r = await adminCall('updateStore', body);
+      closeModal(); toast('Saved' + (r.categoriesAdded ? ' · ' + r.categoriesAdded + ' categories added' : ''), 'ok'); S.cats = null; await sync(false);
+    } catch (e) { toast(e.message, 'bad'); b.disabled = false; }
+  },
+  'first-shop': async (f) => {
+    const body = { name: f.name.value.trim(), businessType: f.businessType.value, alsoSells: readAlso(f), phone: f.phone.value.trim(), address: f.address.value.trim() };
+    if (!body.businessType) { toast('Choose what kind of business it is', 'bad'); return; }
+    const b = f.querySelector('[type=submit]'); b.disabled = true; b.textContent = 'Creating…';
+    try {
+      const r = await adminCall('firstShop', body);
+      S.snap = await api('pull'); await persist.snap();
+      S.view = defaultView(); S.admin = null; S.cats = null;
+      toast(r.store.Name + ' is ready. This phone now sells at ' + r.store.Code + '.', 'ok'); render();
+    } catch (e) { toast(e.message, 'bad'); b.disabled = false; b.textContent = 'Create my shop'; }
+  },
+  'cat-add': async (f) => { if (await saveCat({ name: f.name.value, notInProfit: f.nip ? f.nip.checked : false, itemType: f.itemType ? f.itemType.value : undefined }, 'Category added')) f.reset(); },
+  'cb-open': async (f) => {
+    const amounts = {}; POT_NAMES.forEach((k) => { amounts[k[0]] = { USD: num(f[k[0] + '_USD'].value), LRD: num(f[k[0] + '_LRD'].value) }; });
+    const b = f.querySelector('[type=submit]'); b.disabled = true;
+    try { S.ui.cb = Object.assign(await adminCall('setOpening', { month: f.month.value, amounts }), { month: f.month.value }); closeModal(); toast('Opening balance saved', 'ok'); S.ui.cb = null; render(); }
+    catch (e) { toast(e.message, 'bad'); b.disabled = false; }
+  }
+});
+
+/* inputs that redraw part of a form */
+document.addEventListener('change', (e) => {
+  const el = e.target; const k = el.dataset && el.dataset.input;
+  if (k === 'unit-cat') {
+    const box = el.form && el.form.querySelector('[data-units] select');
+    if (box) { const keep = box.value === '__other' ? '' : box.value; box.innerHTML = unitOptions(el.value, unitsFor(el.value).indexOf(keep) >= 0 ? keep : unitsFor(el.value)[0]); el.form.elements.unit_other.style.display = 'none'; }
+  }
+  if (k === 'unit-pick') { const o = el.form.elements.unit_other; o.style.display = el.value === '__other' ? '' : 'none'; if (el.value === '__other') o.focus(); }
+  if (k === 'biz-type') {
+    const h = el.form && el.form.querySelector('#type-hint'); if (h) h.innerHTML = typeHint(el.value);
+    el.form.querySelectorAll('input[name=also]').forEach((x) => { x.disabled = x.value === el.value; if (x.disabled) x.checked = false; });
+  }
+  if (k === 'adj-reason') { S.ui.adjReason = el.value; lines.forEach((l) => { l.dirSet = false; }); refreshModal(); }
+  if (k === 'collect-method') {
+    const m = payTypes().find((x) => x[0] === el.value) || [];
+    const c = $('#col-cur'); if (c) c.textContent = m[2] || '';
+    const rf = $('#col-ref'); if (rf) rf.style.display = isRefKind(m) ? '' : 'none';
+  }
+  if (k === 'cat-item') saveCat({ type: 'PRODUCT', oldName: el.dataset.n, name: el.dataset.n, itemType: el.value }, 'Item type changed');
+  if (k === 'pt-cur' || k === 'pt-kind') { const c = S.ui.ptEdit.filter((x) => !x.builtin)[+el.dataset.i]; if (c) c[k === 'pt-cur' ? 'currency' : 'kind'] = el.value; }
+  if ((el.id === 'pe-gallery' || el.id === 'pe-camera') && el.files && el.files[0]) {
+    resizeImage(el.files[0], 800).then((d) => { S.ui.pePhoto = d; S.ui.peNoPhoto = false; peRefresh(); }).catch((x) => toast(x.message, 'bad'));
+  }
+});
+document.addEventListener('input', (e) => {
+  const el = e.target; const k = el.dataset && el.dataset.input;
+  if (k === 'pt-name') { const c = S.ui.ptEdit.filter((x) => !x.builtin)[+el.dataset.i]; if (c) c.name = el.value; }
+});
+
 boot();

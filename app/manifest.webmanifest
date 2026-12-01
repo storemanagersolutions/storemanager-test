@@ -1,13 +1,13 @@
 {
-  "name": "Store Manager Test",
-  "short_name": "Store Manager Test",
+  "name": "Store Manager Test Staff",
+  "short_name": "Store Manager  Staff",
   "description": "Staff app for Store Manager Test: till, stock, orders, money and reports",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "any",
   "background_color": "#f6f4ef",
-  "theme_color": "#0F766E",
+  "theme_color": "#1D4ED8",
   "icons": [
     {
       "src": "icons/icon-192.png",

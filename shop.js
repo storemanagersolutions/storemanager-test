@@ -324,7 +324,7 @@
       <div class="col"><h3>Find us</h3><span>${esc(st.name)}</span>${st.address ? `<span>${esc(st.address)}</span>` : ''}${st.hours ? `<span>${esc(st.hours)}</span>` : ''}
         ${S.multi ? `<a class="allshops" href="${esc(link('all'))}" target="_top">All our shops →</a>` : ''}</div>
       <div class="col"><h3>Shop</h3>${d.categories.slice(0, 5).map((c) => `<a href="#" data-cat="${esc(c)}" style="color:var(--ink-2);font-weight:500">${esc(c)}</a>`).join('')}
-        <a href="#" data-track>Track my order</a></div>
+        <a href="#" data-track>${myOrders().length ? 'My orders' : 'Track my order'}</a></div>
     </div><div class="wrap base">© ${new Date().getFullYear()} ${esc(d.business || st.name)}${b.tagline ? ' · ' + esc(b.tagline) : ''}</div></footer>`;
   }
 
@@ -477,9 +477,12 @@
       </div></main>`;
   }
   const STEPS = [['NEW', 'Order received', 'We have your order'], ['CONFIRMED', 'Confirmed', 'The shop confirmed your order'], ['PAID', 'Paid', 'Payment received — thank you!'], ['DELIVERED', 'Delivered', '']];
+  /** Orders sent from this phone (last 20, 90 days) so the customer need not remember the code. */
+  function myOrders() { const cut = Date.now() - 90 * 864e5; return keep.get('shop-orders', []).filter((x) => x && x.no && (!x.at || x.at > cut)); }
   function trackView() {
     const tr = S.track || {}; const r = tr.result;
-    const last = keep.get('shop-orders', [])[0] || {};
+    const mine = myOrders();
+    const last = mine[0] || {};
     let res = '';
     if (r) {
       const at = STEPS.findIndex((s) => s[0] === r.status);
@@ -493,7 +496,8 @@
         ${r.whatsapp ? `<a class="btn wa-o" href="https://wa.me/${esc(r.whatsapp)}?text=${encodeURIComponent('Hello, about my order ' + r.orderNo)}" target="_blank" rel="noopener">${icon('chat')} Ask about this order</a>` : ''}</section>`;
     }
     return `<main class="narrow"><a href="#" data-home style="text-decoration:none;font-weight:600;display:inline-flex;gap:6px;align-items:center">${icon('back')} Shop</a>
-      <h1>Track my order</h1>
+      <h1>${mine.length ? 'My orders' : 'Track my order'}</h1>
+      ${mine.length ? `<section class="card2 myorders">${mine.map((o) => `<a href="#" class="mini myo${tr.no === o.no && r ? ' on' : ''}" data-myorder="${esc(o.no)}" data-phone="${esc(o.phone || '')}"><span><b>${esc(o.no)}</b><small>${o.at ? new Date(o.at).toLocaleDateString() : ''}</small></span><b>${o.usd ? usd(o.usd) : ''}</b></a>`).join('')}<p style="margin:8px 0 0;color:var(--muted);font-size:13px">Saved on this phone. Tap one to see where it is.</p></section>` : ''}
       <form class="card2" data-trackform>
         <div class="fld"><label for="t-no">Order number</label><input id="t-no" name="orderNo" value="${esc(tr.no || last.no || '')}" placeholder="e.g. ST-01-0042" required autocapitalize="characters"></div>
         <div class="fld"><label for="t-ph">Phone number you ordered with</label><input id="t-ph" name="phone" type="tel" value="${esc(tr.phone || last.phone || S.customer.phone || '')}" required></div>
@@ -530,7 +534,7 @@
         <nav class="db menu">${d.categories.map((c) => `<a href="#" data-cat="${esc(c)}">${esc(c)}</a>`).join('')}
           ${d.products.some((p) => p.was > p.price) ? '<a href="#" data-coll="sale" class="hot">Sale</a>' : ''}
           ${collection('custom').length ? '<a href="#" data-coll="custom">Made for you</a>' : ''}
-          <a href="#" data-track>${icon('track')} Track my order</a>
+          <a href="#" data-track>${icon('track')} ${myOrders().length ? 'My orders' : 'Track my order'}</a>
           <a href="${esc(waLink())}" target="_blank" rel="noopener" style="color:var(--wa)">${icon('chat')} Chat on WhatsApp</a>
           ${S.multi ? `<a href="${esc(link('all'))}" target="_top" class="allshops">${icon('store')} All our shops</a>` : ''}</nav></aside>`;
     }
@@ -632,6 +636,7 @@
     if ('cart' in ds) { S.layer = 'cart'; renderLayer(); return; }
     if ('back' in ds) { history.length > 1 ? history.back() : go({ name: 'home' }); return; }
     if (ds.act === 'checkout') { if (!S.customer.method) defaultMethod(); go({ name: 'checkout' }); return; }
+    if ('myorder' in ds) { doTrack(ds.myorder, ds.phone || S.customer.phone || ''); return; }
     if ('track' in ds) { S.track = { no: ds.track || '', phone: S.customer.phone || '' }; go({ name: 'track' }); return; }
     if ('img' in ds) { S.pp.img = Number(ds.img); const tr = $('#track'); tr.scrollTo({ left: S.pp.img * tr.clientWidth, behavior: 'smooth' }); $$('.thumbs button').forEach((b, k) => b.classList.toggle('on', k === S.pp.img)); return; }
     if ('q' in ds) {
@@ -710,7 +715,7 @@
       const r = await call('shopOrder', { store: S.ref, clientRef: S.orderRef, name: c.name, phone: c.phone, method: c.method, optionId: c.optionId,
         address: c.address, note: c.note, items: cartLines().map(({ l }) => ({ id: l.id, qty: l.qty, custom: l.custom || undefined })) });
       S.done = r; S.orderRef = null;
-      const hist = keep.get('shop-orders', []); hist.unshift({ no: r.orderNo, phone: c.phone, at: Date.now() }); keep.set('shop-orders', hist.slice(0, 10));
+      const hist = myOrders().filter((x) => x.no !== r.orderNo); hist.unshift({ no: r.orderNo, phone: c.phone, at: Date.now(), usd: r.totalUSD, lrd: r.totalLRD, store: S.ref }); keep.set('shop-orders', hist.slice(0, 20));
       S.cart = []; saveCart();
       S.sending = false; go({ name: 'done' }, true);
     } catch (err) {
