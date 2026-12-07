@@ -1,0 +1,2 @@
+This business uses the shared code in ../core/ (from the business folder).
+Update: upload the new core/ folder once — every business using it gets the new version.

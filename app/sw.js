@@ -1,10 +1,11 @@
 // Service worker: keeps the app shell available offline. API calls (to script.google.com) are never cached.
 // It only touches its own cache and its own folder, so other apps on the same web address are never affected.
-const CACHE = 'storemanager-test-staff-v2.2.1';
+const CACHE = 'storemanager-test-staff-shared';
 const PREFIX = CACHE.replace(/v[\d.]+$/, '');
 const SCOPE = self.registration.scope;
 const NAME = CACHE + '@' + SCOPE;
-const SHELL = ['./', 'index.html', 'styles.css', 'config.js', 'app.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
+const CORE = new URL('../../core/', self.registration.scope).href;
+const SHELL = ['./', 'index.html', CORE + 'styles.css?v=2.2.1', 'config.js', CORE + 'app.js?v=2.2.1', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {
   // First install: start at once. An update waits until the user taps "Update now" (never mid-sale).
@@ -22,7 +23,7 @@ self.addEventListener('activate', (e) => {
 
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
-  if (e.request.method !== 'GET' || url.origin !== self.location.origin || url.href.indexOf(SCOPE) !== 0) return;
+  if (e.request.method !== 'GET' || url.origin !== self.location.origin || (url.href.indexOf(SCOPE) !== 0 && url.href.indexOf(CORE) !== 0)) return;
   // network first for the app files (so updates arrive), fall back to this app's cache when offline
   e.respondWith(
     fetch(e.request).then((res) => {
